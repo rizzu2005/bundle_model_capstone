@@ -1,0 +1,10 @@
+Hari,Model,Kelas,Precision,Recall,F1,Jumlah Aktual
+1,XGBoost,Untung,0.811,0.787,0.799,136
+1,XGBoost,Impas,0.0,0.0,0.0,8
+1,XGBoost,Rugi,0.679,0.654,0.667,81
+2,CatBoost,Untung,0.923,0.882,0.902,136
+2,CatBoost,Impas,0.071,0.125,0.091,8
+2,CatBoost,Rugi,0.877,0.877,0.877,81
+3,LinearRegression,Untung,0.95,0.971,0.96,136
+3,LinearRegression,Impas,0.167,0.125,0.143,8
+3,LinearRegression,Rugi,0.962,0.951,0.957,81

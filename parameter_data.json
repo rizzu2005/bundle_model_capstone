@@ -1,0 +1,32 @@
+{
+  "sumber": "Data dummy simulasi (bukan data asli UMKM)",
+  "kg_per_ekor": 0.9104573938520935,
+  "margin_median": 1.1524956869074863,
+  "laju_susut_malam1": 0.023275769717188727,
+  "laju_susut_malam2": 0.05590632702849472,
+  "laju_mati_hari3": 0.014913241241523507,
+  "rentang": {
+    "total_ayam_awal_kg": [
+      973.2,
+      2696.1
+    ],
+    "harga_beli_per_kg": [
+      30992.0,
+      39462.0
+    ],
+    "harga_jual_per_kg": [
+      34170.0,
+      47315.0
+    ]
+  },
+  "rmse_test": {
+    "1": 6.53,
+    "2": 3.61,
+    "3": 1.49
+  },
+  "akurasi_status_test": {
+    "1": 71.11,
+    "2": 85.33,
+    "3": 93.33
+  }
+}

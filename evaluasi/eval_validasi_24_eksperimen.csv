@@ -1,0 +1,25 @@
+Hari,Fitur,Model,MAE,RMSE,R2,Akurasi Status (%),Akurasi Untung/Rugi (%)
+1,Lengkap,XGBoost,4.656,5.993,0.597,77.333,81.193
+1,Lengkap,RandomForest,4.646,6.024,0.593,74.222,79.358
+1,Lengkap,CatBoost,4.686,6.065,0.587,77.778,81.651
+1,Dasar,CatBoost,4.776,6.294,0.555,77.778,80.275
+1,Dasar,XGBoost,4.886,6.326,0.551,73.778,78.899
+1,Lengkap,LinearRegression,5.178,6.367,0.545,74.667,79.817
+1,Dasar,LinearRegression,5.362,6.495,0.527,72.444,79.817
+1,Dasar,RandomForest,5.12,6.703,0.496,72.0,75.688
+2,Lengkap,CatBoost,2.782,3.533,0.86,83.556,87.615
+2,Dasar,CatBoost,2.832,3.67,0.849,83.111,86.697
+2,Lengkap,XGBoost,2.918,3.699,0.846,82.667,87.156
+2,Dasar,XGBoost,2.928,3.711,0.845,85.333,89.908
+2,Lengkap,RandomForest,2.829,3.726,0.844,84.0,87.156
+2,Lengkap,LinearRegression,3.0,3.785,0.839,83.111,88.073
+2,Dasar,LinearRegression,3.148,3.992,0.821,84.444,88.532
+2,Dasar,RandomForest,3.146,4.245,0.798,81.333,87.156
+3,Lengkap,LinearRegression,1.168,1.463,0.976,94.667,99.083
+3,Lengkap,XGBoost,1.278,1.624,0.97,94.222,98.165
+3,Lengkap,CatBoost,1.296,1.633,0.97,94.667,98.165
+3,Lengkap,RandomForest,1.323,1.678,0.968,92.889,96.789
+3,Dasar,LinearRegression,1.406,1.826,0.963,95.111,99.083
+3,Dasar,CatBoost,1.577,2.001,0.955,92.444,96.33
+3,Dasar,XGBoost,1.713,2.226,0.944,91.556,95.413
+3,Dasar,RandomForest,2.425,3.093,0.893,92.0,93.578

@@ -1,0 +1,13 @@
+Hari,Model,Waktu Latih (detik),Ukuran Model (MB)
+1,LinearRegression,0.0037,0.0008
+1,RandomForest,3.4358,27.3257
+1,XGBoost,0.2643,0.478
+1,CatBoost,0.7507,0.164
+2,LinearRegression,0.0062,0.0008
+2,RandomForest,8.5215,27.2983
+2,XGBoost,2.7142,0.4795
+2,CatBoost,1.6104,0.1645
+3,LinearRegression,0.0899,0.0009
+3,RandomForest,5.6033,27.2317
+3,XGBoost,0.3871,0.4762
+3,CatBoost,0.8036,0.165

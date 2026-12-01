@@ -1,0 +1,13 @@
+Hari,Model,RMSE Dasar,RMSE Lengkap,R2 Dasar,R2 Lengkap,Perubahan RMSE (%)
+1,CatBoost,6.294,6.065,0.555,0.587,-3.6
+1,LinearRegression,6.495,6.367,0.527,0.545,-2.0
+1,RandomForest,6.703,6.024,0.496,0.593,-10.1
+1,XGBoost,6.326,5.993,0.551,0.597,-5.3
+2,CatBoost,3.67,3.533,0.849,0.86,-3.7
+2,LinearRegression,3.992,3.785,0.821,0.839,-5.2
+2,RandomForest,4.245,3.726,0.798,0.844,-12.2
+2,XGBoost,3.711,3.699,0.845,0.846,-0.3
+3,CatBoost,2.001,1.633,0.955,0.97,-18.4
+3,LinearRegression,1.826,1.463,0.963,0.976,-19.9
+3,RandomForest,3.093,1.678,0.893,0.968,-45.7
+3,XGBoost,2.226,1.624,0.944,0.97,-27.0
