@@ -1,0 +1,387 @@
+"""PostgreSQL transactions for the APM operational workspace."""
+
+import os
+import re
+from contextlib import contextmanager
+from datetime import datetime
+from decimal import ROUND_HALF_UP, Decimal
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import psycopg2
+from psycopg2.extras import Json, RealDictCursor
+
+from schemas import Cycle
+
+
+class Conflict(Exception):
+    pass
+
+
+class Missing(Exception):
+    pass
+
+
+def today():
+    return datetime.now(ZoneInfo("Asia/Jakarta")).date()
+
+
+@contextmanager
+def transaction(write=False):
+    url = os.getenv("DATABASE_URL")
+    if not url:
+        raise psycopg2.OperationalError("DATABASE_URL is missing")
+    connection = psycopg2.connect(url, connect_timeout=4)
+    try:
+        connection.set_session(isolation_level="READ COMMITTED" if write else "REPEATABLE READ")
+        with connection, connection.cursor(cursor_factory=RealDictCursor) as cursor:
+            # Serialize mutations across workers so stock and day checks see committed data.
+            if write:
+                cursor.execute("SELECT pg_advisory_xact_lock(264085)")
+            yield cursor
+    finally:
+        connection.close()
+
+
+def migrate():
+    from dotenv import load_dotenv
+
+    load_dotenv()
+    with transaction(write=True) as cursor:
+        for path in sorted(Path(__file__).with_name("migrations").glob("*.sql")):
+            cursor.execute(path.read_text(encoding="utf-8"))
+
+
+def cycle_view(row):
+    return {
+        "id": row["id"], "name": row["name"], "startedAt": row["started_at"].isoformat(),
+        "totalKg": float(row["stock_kg"]), "totalBirds": row["birds"],
+        "totalCapital": float(row["capital"]), "buyPrice": float(row["capital"] / row["stock_kg"]),
+        "sellPrice": 43000, "startDay": row["started_at"].weekday(),
+        "status": "completed" if row["finished_at"] else "active",
+    }
+
+
+def active_cycle(cursor, cycle_id):
+    cursor.execute("SELECT * FROM cycles WHERE id = %s", (cycle_id,))
+    row = cursor.fetchone()
+    if row is None:
+        raise Missing("Siklus tidak ditemukan.")
+    if row["finished_at"]:
+        raise Conflict("Siklus sudah selesai.")
+    return row
+
+
+def rename_cycle(cursor, cycle_id, name):
+    cursor.execute("""
+        UPDATE cycles SET name=%s WHERE id=%s AND archived_at IS NULL RETURNING id
+    """, (name, cycle_id))
+    if not cursor.fetchone():
+        raise Missing("Siklus tidak ditemukan.")
+
+
+def archive_cycle(cursor, cycle_id):
+    cursor.execute("SELECT finished_at,archived_at FROM cycles WHERE id=%s", (cycle_id,))
+    cycle = cursor.fetchone()
+    if cycle is None:
+        raise Missing("Siklus tidak ditemukan.")
+    if cycle["finished_at"] is None:
+        raise Conflict("Selesaikan siklus sebelum menghapusnya dari riwayat.")
+    if cycle["archived_at"] is None:
+        cursor.execute("UPDATE cycles SET archived_at=now() WHERE id=%s", (cycle_id,))
+
+
+def open_day(cursor, cycle_id, day):
+    cycle = active_cycle(cursor, cycle_id)
+    cursor.execute("SELECT completed_at FROM cycle_days WHERE cycle_id = %s AND day = %s", (cycle_id, day))
+    record = cursor.fetchone()
+    if cycle["current_day"] != day or not record or record["completed_at"]:
+        raise Conflict("Hari pencatatan sudah ditutup atau belum dibuka.")
+    return cycle
+
+
+def save_cycle(cursor, data, cycle_id=None):
+    values = (data.name, data.startedAt, data.totalKg, data.totalBirds, data.totalCapital)
+    if cycle_id is None:
+        cursor.execute("""
+            INSERT INTO cycles (name, started_at, stock_kg, birds, capital)
+            VALUES (%s,%s,%s,%s,%s) RETURNING *
+        """, values)
+        cycle = cursor.fetchone()
+        cursor.execute("INSERT INTO cycle_days (cycle_id, day) VALUES (%s, 1)", (cycle["id"],))
+        return cycle_view(cycle)
+    active_cycle(cursor, cycle_id)
+    kg, birds = used_stock(cursor, cycle_id)
+    if kg > data.totalKg or birds > data.totalBirds:
+        raise Conflict("Stok awal tidak boleh lebih kecil dari stok yang telah tercatat.")
+    cursor.execute("""
+        UPDATE cycles SET name=%s, started_at=%s, stock_kg=%s, birds=%s, capital=%s
+        WHERE id=%s RETURNING *
+    """, (*values, cycle_id))
+    return cycle_view(cursor.fetchone())
+
+
+def used_stock(cursor, cycle_id):
+    cursor.execute("""
+        SELECT coalesce(sum(kg),0) AS kg, coalesce(sum(birds),0) AS birds
+        FROM (
+            SELECT quantity * weight_kg AS kg, quantity AS birds FROM orders WHERE cycle_id=%s
+            UNION ALL
+            SELECT weight_kg, birds FROM stock_losses_effective WHERE cycle_id=%s
+        ) AS movements
+    """, (cycle_id, cycle_id))
+    row = cursor.fetchone()
+    return row["kg"], row["birds"]
+
+
+def check_stock(cursor, cycle, weight, birds):
+    used_kg, used_birds = used_stock(cursor, cycle["id"])
+    if used_kg + weight > cycle["stock_kg"] or used_birds + birds > cycle["birds"]:
+        raise Conflict("Pencatatan melebihi sisa berat atau jumlah ayam.")
+
+
+def add_order(cursor, cycle_id, data):
+    cursor.execute("SELECT * FROM orders WHERE id=%s", (str(data.id),))
+    existing = cursor.fetchone()
+    if existing:
+        if (existing["cycle_id"], existing["day"], existing["quantity"], existing["weight_kg"],
+                existing["customer_name"]) != (cycle_id, data.day, data.quantity, data.weight, data.customerName):
+            raise Conflict("ID pesanan sudah digunakan.")
+        return False
+    cycle = open_day(cursor, cycle_id, data.day)
+    cursor.execute("SELECT price_rp FROM price_lists WHERE weight_kg=%s", (data.weight,))
+    price = cursor.fetchone()
+    if not price:
+        raise Conflict("Bobot tidak tersedia dalam daftar harga.")
+    check_stock(cursor, cycle, data.quantity * data.weight, data.quantity)
+    cursor.execute("""
+        INSERT INTO orders (id, cycle_id, day, recorded_on, quantity, weight_kg, price_rp, customer_name)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
+    """, (str(data.id), cycle_id, data.day, today(), data.quantity, data.weight, price["price_rp"], data.customerName))
+    return True
+
+
+def add_loss(cursor, cycle_id, data):
+    cursor.execute("SELECT * FROM stock_losses WHERE id=%s", (str(data.id),))
+    existing = cursor.fetchone()
+    if existing:
+        if (existing["cycle_id"], existing["day"], existing["kind"], existing["weight_kg"],
+                existing["birds"]) != (cycle_id, data.day, data.kind, data.weight, data.birds):
+            raise Conflict("ID susut atau kematian sudah digunakan.")
+        return False
+    cycle = open_day(cursor, cycle_id, data.day)
+    check_stock(cursor, cycle, data.weight, data.birds)
+    cursor.execute("""
+        INSERT INTO stock_losses (id, cycle_id, day, kind, weight_kg, birds)
+        VALUES (%s,%s,%s,%s,%s,%s)
+    """, (str(data.id), cycle_id, data.day, data.kind, data.weight, data.birds))
+    cursor.execute("""
+        UPDATE stock_loss_day_totals SET weight_kg=weight_kg + %s, updated_at=now()
+        WHERE (cycle_id, day, kind)=(%s,%s,%s)
+    """, (data.weight, cycle_id, data.day, data.kind))
+    return True
+
+
+def set_loss_totals(cursor, cycle_id, data):
+    cycle = open_day(cursor, cycle_id, data.day)
+    cursor.execute("""
+        SELECT kind, day, sum(weight_kg) AS kg FROM stock_losses_effective
+        WHERE cycle_id=%s GROUP BY kind, day
+    """, (cycle_id,))
+    prior = {"shrinkage": Decimal(0), "mortality": Decimal(0)}
+    current = prior.copy()
+    for row in cursor.fetchall():
+        totals = current if row["day"] == data.day else prior
+        totals[row["kind"]] += row["kg"]
+
+    targets = {"shrinkage": data.shrinkage_kg, "mortality": data.mortality_kg}
+    if any(targets[kind] < prior[kind] for kind in targets):
+        raise Conflict("Total tidak boleh lebih kecil dari susut atau kematian yang sudah dicatat pada hari sebelumnya.")
+    cursor.execute("SELECT coalesce(sum(quantity * weight_kg),0) AS kg FROM orders WHERE cycle_id=%s", (cycle_id,))
+    if cursor.fetchone()["kg"] + sum(targets.values()) > cycle["stock_kg"]:
+        raise Conflict("Total susut dan kematian melebihi sisa berat stok.")
+    for kind, target in targets.items():
+        weight = target - prior[kind]
+        if weight == current[kind]:
+            continue
+        cursor.execute("""
+            INSERT INTO stock_loss_day_totals (cycle_id, day, kind, weight_kg)
+            VALUES (%s,%s,%s,%s)
+            ON CONFLICT (cycle_id, day, kind)
+            DO UPDATE SET weight_kg=excluded.weight_kg, updated_at=now()
+        """, (cycle_id, data.day, kind, weight))
+
+
+def complete_day(cursor, cycle_id, day):
+    open_day(cursor, cycle_id, day)
+    cursor.execute("UPDATE cycle_days SET completed_at=now() WHERE cycle_id=%s AND day=%s", (cycle_id, day))
+    if day < 3:
+        cursor.execute("INSERT INTO cycle_days (cycle_id, day) VALUES (%s,%s)", (cycle_id, day + 1))
+        cursor.execute("UPDATE cycles SET current_day=%s WHERE id=%s", (day + 1, cycle_id))
+
+
+def finish_cycle(cursor, cycle_id):
+    active_cycle(cursor, cycle_id)
+    cursor.execute("SELECT completed_at FROM cycle_days WHERE cycle_id=%s AND day=3", (cycle_id,))
+    last_day = cursor.fetchone()
+    if not last_day or not last_day["completed_at"]:
+        raise Conflict("Selesaikan pencatatan hari ke-3 terlebih dahulu.")
+    cursor.execute("UPDATE cycles SET finished_at=now() WHERE id=%s", (cycle_id,))
+
+
+def rollover_cycle(cursor, cycle_id):
+    cycle = active_cycle(cursor, cycle_id)
+    used_kg, used_birds = used_stock(cursor, cycle_id)
+    remaining_kg = cycle["stock_kg"] - used_kg
+    remaining_birds = cycle["birds"] - int(used_birds)
+    finish_cycle(cursor, cycle_id)
+    if remaining_kg <= 0 or remaining_birds <= 0:
+        return None
+
+    cursor.execute("""
+        SELECT name FROM cycles
+        UNION SELECT sale->>'cycleName' FROM legacy_import
+        CROSS JOIN LATERAL jsonb_array_elements(coalesce(snapshot->'sales', '[]'::jsonb)) AS sale
+    """)
+    used_numbers = set()
+    for row in cursor.fetchall():
+        match = re.fullmatch(r"Siklus\s+(\d+)", (row["name"] or "").strip(), flags=re.IGNORECASE)
+        if match:
+            used_numbers.add(int(match[1]))
+    number = 1
+    while number in used_numbers:
+        number += 1
+
+    remaining_capital = (cycle["capital"] * remaining_kg / cycle["stock_kg"]).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+    return save_cycle(cursor, Cycle(
+        name=f"Siklus {number}", startedAt=today(), totalKg=remaining_kg,
+        totalBirds=remaining_birds, totalCapital=max(remaining_capital, Decimal("0.01")),
+    ))
+
+
+def prediction_inputs(cursor, cycle_id, day):
+    cycle = active_cycle(cursor, cycle_id)
+    cursor.execute("""
+        SELECT d.day, d.completed_at, coalesce(sum(o.quantity * o.weight_kg),0) AS kg,
+               coalesce(sum(o.quantity * o.price_rp),0) AS revenue
+        FROM cycle_days d LEFT JOIN orders o USING (cycle_id, day)
+        WHERE d.cycle_id=%s AND d.day <= %s GROUP BY d.day, d.completed_at ORDER BY d.day
+    """, (cycle_id, day))
+    rows = cursor.fetchall()
+    if len(rows) != day or any(not row["kg"] and not row["completed_at"] for row in rows):
+        raise Conflict("Catat penjualan atau selesaikan input pada setiap hari yang diprediksi.")
+    kg = sum(row["kg"] for row in rows)
+    revenue = sum(row["revenue"] for row in rows)
+    return {
+        "total_ayam_kg": float(cycle["stock_kg"]),
+        "harga_beli_per_kg": float(cycle["capital"] / cycle["stock_kg"]),
+        "harga_jual_per_kg": round(revenue / kg) if kg else 43000,
+        "penjualan_kg": [float(row["kg"]) for row in rows] + [None] * (3 - day),
+        "hari_mulai": cycle["started_at"].weekday(),
+    }
+
+
+def store_prediction(cursor, cycle_id, day, inputs, result, model_file):
+    cursor.execute("""
+        INSERT INTO predictions (cycle_id, day, inputs, result, model_file)
+        VALUES (%s,%s,%s,%s,%s)
+        ON CONFLICT (cycle_id, day, inputs, model_file)
+        DO UPDATE SET result=excluded.result, created_at=now()
+    """, (cycle_id, day, Json(inputs), Json(result), model_file))
+
+
+def dashboard(cursor, *, include_prediction_details=False):
+    cursor.execute("SELECT * FROM cycles ORDER BY id DESC")
+    rows = cursor.fetchall()
+    cycles = [row for row in rows if row["archived_at"] is None]
+    archived = {row["id"]: row["name"] for row in rows if row["archived_at"] is not None}
+    active = next((row for row in cycles if row["finished_at"] is None), None)
+    cursor.execute("""
+        SELECT o.*, c.name FROM orders o JOIN cycles c ON c.id=o.cycle_id
+        WHERE c.archived_at IS NULL
+        ORDER BY o.created_at DESC, o.id
+    """)
+    orders = [{
+        "id": str(o["id"]), "cycleName": o["name"], "cycleId": o["cycle_id"],
+        "type": "customer", "date": o["recorded_on"].isoformat(), "day": o["day"],
+        "quantity": o["quantity"], "weightPerBird": float(o["weight_kg"]),
+        "pricePerBird": float(o["price_rp"]), "customerName": o["customer_name"], "unit": "ekor",
+        "totalKg": float(o["quantity"] * o["weight_kg"]), "totalPrice": float(o["quantity"] * o["price_rp"]),
+    } for o in cursor.fetchall()]
+    cursor.execute("""
+        SELECT d.cycle_id,c.name,d.day,coalesce(min(o.recorded_on),(d.completed_at AT TIME ZONE 'Asia/Jakarta')::date) AS date,
+               coalesce(sum(o.quantity * o.weight_kg),0) AS kg,
+               coalesce(sum(o.quantity * o.price_rp),0) AS revenue,
+               string_agg(nullif(o.customer_name,''), ' · ' ORDER BY o.created_at) AS note
+        FROM cycle_days d JOIN cycles c ON c.id=d.cycle_id LEFT JOIN orders o USING (cycle_id, day)
+        WHERE c.archived_at IS NULL
+        GROUP BY d.cycle_id,c.name,d.day,d.completed_at
+        HAVING count(o.id)>0 OR d.completed_at IS NOT NULL
+        ORDER BY d.cycle_id,d.day
+    """)
+    sales = [{
+        "id": f"{s['cycle_id']}:{s['day']}", "cycleName": s["name"], "cycleId": s["cycle_id"],
+        "day": s["day"], "date": s["date"].isoformat(), "kg": float(s["kg"]),
+        "revenue": float(s["revenue"]), "sellPrice": round(s["revenue"] / s["kg"]) if s["kg"] else 0,
+        "note": s["note"] or "",
+    } for s in cursor.fetchall()]
+    cursor.execute("""
+        SELECT p.*, c.name, (p.created_at AT TIME ZONE 'Asia/Jakarta')::date AS date
+        FROM predictions p JOIN cycles c ON c.id=p.cycle_id
+        WHERE c.archived_at IS NULL ORDER BY p.created_at DESC,p.id DESC
+    """)
+    predictions = [{
+        **p["result"], "id": p["id"], "cycleId": p["cycle_id"], "cycleName": p["name"],
+        "date": p["date"].isoformat(), "createdAt": p["created_at"].isoformat(),
+        **({"modelArtifact": p["model_file"], "modelInputs": p["inputs"],
+            "inputThroughDay": p["day"]} if include_prediction_details else {}),
+    } for p in cursor.fetchall()]
+    cursor.execute("""
+        SELECT l.* FROM stock_losses_effective l JOIN cycles c ON c.id=l.cycle_id
+        WHERE c.archived_at IS NULL ORDER BY l.created_at DESC
+    """)
+    losses = [{
+        "id": str(o["id"]), "cycleId": o["cycle_id"], "day": o["day"],
+        "kind": o["kind"], "kg": float(o["weight_kg"]), "birds": o["birds"],
+    } for o in cursor.fetchall()]
+    cursor.execute("""
+        SELECT c.name,d.day FROM cycle_days d JOIN cycles c ON c.id=d.cycle_id
+        WHERE d.completed_at IS NOT NULL AND c.archived_at IS NULL
+    """)
+    completed = [f"{d['name']}:day:{d['day']}" for d in cursor.fetchall()]
+    cursor.execute("SELECT snapshot,active_cycle_id FROM legacy_import WHERE id=1")
+    backup = cursor.fetchone()
+    if backup:
+        snapshot = backup["snapshot"]
+        imported_name = snapshot["cycle"]["name"] if backup["active_cycle_id"] else None
+        sales = [
+            {**item, "id": "legacy:" + str(item.get("id", index))}
+            for index, item in enumerate(snapshot.get("sales", []))
+            if item.get("cycleName") != imported_name
+        ] + sales
+        predictions.extend(
+            {**item, "id": "legacy:" + str(item.get("id", index)),
+             "cycleId": backup["active_cycle_id"] if item.get("cycleName") == imported_name else None,
+             **({"modelArtifact": None, "modelInputs": None, "inputThroughDay": item.get("hari_terisi")}
+                if include_prediction_details else {})}
+            for index, item in enumerate(snapshot.get("predictions", []))
+            if item.get("cycleName") != imported_name or backup["active_cycle_id"] not in archived
+        )
+    return {
+        "cycle": cycle_view(active) if active else None,
+        "cycles": [cycle_view(row) for row in cycles], "currentDay": active["current_day"] if active else 0,
+        "orders": orders, "sales": sales, "predictions": predictions, "losses": losses,
+        "date": today().isoformat(), "completedDays": completed, "reservedCycleNames": list(archived.values()),
+    }
+
+
+def prices(cursor):
+    cursor.execute("SELECT weight_kg,price_rp FROM price_lists ORDER BY weight_kg")
+    return [{"weight": float(row["weight_kg"]), "price": float(row["price_rp"])} for row in cursor.fetchall()]
+
+
+if __name__ == "__main__":
+    migrate()
+

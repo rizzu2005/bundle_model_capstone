@@ -1,41 +1,30 @@
-# APM — Dashboard Siklus Ayam
+# APM - Dashboard Siklus Ayam
 
-Dashboard pencatatan penjualan ayam dan estimasi hasil siklus menggunakan model dari paket ini. Asisten AI sengaja tidak disertakan. Catatan disimpan di `localStorage` browser yang digunakan; model berjalan melalui API Python lokal.
+APM membantu pemilik atau pengelola usaha ayam mencatat pembelian awal, pesanan, stok, dan hasil siklus tiga hari. Browser React/Vite memakai HTTP Fetch ke Flask. PostgreSQL menyimpan pencatatan operasional. Flask juga menjalankan paket model tim dan membaca CSV historis tim Data Science.
 
-## Menjalankan aplikasi
+## Menjalankan secara lokal
 
-Gunakan Python 3.12 (versi pustaka harus sesuai dengan model) dan Node.js:
+Gunakan Python 3.12, Node.js dan PostgreSQL. Buat database khusus aplikasi, salin `.env.example` menjadi `.env`, lalu isi `DATABASE_URL` secara lokal. Jangan sertakan kredensial pada konfigurasi Vite.
 
-1. Pasang dependensi model dan API:
-   ```powershell
-   py -3.12 -m pip install -r requirements_api.txt
-   ```
-2. Pasang dependensi UI:
-   ```powershell
-   npm install
-   ```
-3. Jalankan API model di terminal pertama:
-   ```powershell
-   py -3.12 api.py
-   ```
-4. Jalankan UI Vite di terminal kedua:
-   ```powershell
-   npm run dev
-   ```
-5. Buka URL lokal yang dicetak Vite.
+```powershell
+python -m venv .venv
+.venv/Scripts/python -m pip install -r requirements_api.txt
+.venv/Scripts/python operations.py
+.venv/Scripts/python api.py
+```
 
-Jalankan `npm run build` untuk membuat UI produksi di `dist/`. API Python dijalankan terpisah dari UI.
+Di terminal kedua, jalankan `npm ci` lalu `npm run dev`. Vite memproksi `/api` ke `127.0.0.1:8000`. Buka URL lokal yang dicetak Vite. Database kosong menampilkan siklus yang belum diatur. Buat siklus lewat **Kelola Siklus**, isi data pembelian, dan mulai catat pesanan.
 
 ## Alur pencatatan
 
-- Bagian **Pencatatan Hari Ini** menyediakan aksi untuk mengatur stok awal, menambah pesanan, serta mencatat susut dan ayam mati. Pesanan hari ini dapat dilihat kembali dari bilah aksi bawah.
-- **Price List** menampilkan harga jual per ekor untuk bobot 0,6–1 kg. Form **Input Pesanan** di dashboard menerima jumlah ayam, berat rata-rata per ekor, dan nama pelanggan opsional; estimasi berat serta harga dihitung otomatis dari daftar.
-- **Grafik & Analisis Siklus** membaca data historis dari `dashboard/dash/data/dataset_harian_bersih.csv` dan `pembelian_bersih.csv` melalui `/api/analytics`.
-- Atur nama, tanggal, bobot ayam awal, dan harga beli melalui **Pengaturan Siklus**.
-- Pesanan yang disimpan dari dashboard memperbarui stok, omzet, dan estimasi hasil siklus. Catatan pesanan, susut, dan mati tersimpan di browser.
-- Setelah pencatatan, aplikasi meminta model hari yang sesuai untuk memperbarui estimasi. Ekspor catatan ke CSV tersedia di halaman riwayat.
-- **Mulai Siklus Baru** mengosongkan catatan siklus aktif, tetapi catatan lama tetap ada di browser dan bisa dilihat pada riwayat.
+- Pesanan mengurangi stok aktual satu kali. Rekap penjualan dihitung dari pesanan dengan harga per ekor, sedangkan bobot tercatat dalam kilogram. Sisa stok estimasi di dashboard masih memakai asumsi paket model.
+- **Lihat Pesanan Hari Ini** menampilkan pesanan siklus dan hari aktif berdasarkan tanggal Asia/Jakarta. **Input Hari Ini Selesai** mengunci hari dan memungkinkan pencatatan berikutnya. Hari yang ditutup tanpa pesanan dicatat sebagai penjualan nol. Penutupan siklus tersedia setelah hari ketiga.
+- PostgreSQL menyimpan susut aktual berdasarkan berat dan kematian aktual berdasarkan berat serta ekor melalui REST API. Pengurangan stok aktual memakai jumlah yang dicatat.
+- Riwayat tersedia setelah refresh. Riwayat dapat difilter serta diekspor ke CSV.
+- Grafik historis memakai `dashboard/dash/data/dataset_harian_bersih.csv` dan `pembelian_bersih.csv`. Filter menampilkan potongan 7, 14 atau 30 hari terakhir dari dataset, serta pekan yang bersesuaian dengan jumlah tersebut.
 
-## Catatan model
+## Model
 
-Model dilatih dengan data dummy/simulasi. Akurasi dan hasil prediksi tidak menjamin hasil aktual usaha. Prediksi hanya tersedia jika API Python aktif dan dependensi pada `requirements_model.txt` terpasang. XGBoost dipatok ke 2.1.4 karena model hari pertama memakai format serialisasi yang tidak dapat dibaca oleh XGBoost 3.4.1.
+Model dilatih dari data simulasi. Hasilnya merupakan estimasi dan akurasinya pada data operasional belum diketahui. Hari yang belum diisi dikirim sebagai `null`. Flask mengambil input prediksi operasional dari data transaksi yang tersimpan. Versi pustaka tim dipertahankan. XGBoost 2.1.4 diperlukan untuk membaca model hari pertama.
+
+Lihat [kontrak model tim](README_integrasi.md), [skema dan API](docs/IMPLEMENTATION.md), [checklist ASAH](docs/FULLSTACK_CHECKLIST.md) dan [laporan QA](docs/FINAL_REPORT.md).
