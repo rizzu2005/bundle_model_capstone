@@ -55,7 +55,8 @@ class OperationalTest(unittest.TestCase):
 
         self.addCleanup(drop_schema)
         config = patch.dict(os.environ, {
-            "DATABASE_URL": psycopg2.extensions.make_dsn(database, options=f"-c search_path={schema}")
+            "DATABASE_URL": psycopg2.extensions.make_dsn(database, options=f"-c search_path={schema}"),
+            "DATABASE_MIGRATION_URL": "",  # Tests must never use an administrator URL from .env.
         })
         config.start()
         self.addCleanup(config.stop)
@@ -221,7 +222,7 @@ class OperationalTest(unittest.TestCase):
             cursor.execute("SELECT count(*) AS count FROM orders WHERE id=%s", (order["id"],))
             self.assertEqual(cursor.fetchone()["count"], 1)
 
-    def test_rollover_keeps_history_and_carries_only_remaining_stock(self):
+    def test_rollover_keeps_history_and_waits_for_fresh_cycle_settings(self):
         cycle = self.create("Siklus 1")
         self.assertEqual(self.client.post(cycle + "/rollover").status_code, 409)
         self.assertEqual(self.client.post(cycle + "/orders", json={
@@ -232,16 +233,55 @@ class OperationalTest(unittest.TestCase):
         }).status_code, 201)
         for day in range(1, 4):
             self.assertEqual(self.client.post(cycle + "/days/complete", json={"day": day}).status_code, 200)
+        self.assertEqual(self.client.post(cycle + "/predictions", json={"day": 3}).status_code, 200)
         response = self.client.post(cycle + "/rollover")
         self.assertEqual(response.status_code, 200, response.json)
         dashboard = response.json
-        self.assertEqual(dashboard["rolloverCycleId"], dashboard["cycle"]["id"])
-        self.assertEqual(dashboard["cycle"]["name"], "Siklus 2")
-        self.assertEqual(dashboard["cycle"]["totalKg"], 7)
-        self.assertEqual(dashboard["cycle"]["totalBirds"], 7)
-        self.assertEqual(dashboard["cycle"]["totalCapital"], 245000)
-        self.assertEqual(dashboard["currentDay"], 1)
-        self.assertEqual(dashboard["cycles"][1]["status"], "completed")
-        self.assertEqual(len(dashboard["orders"]), 1)
+        self.assertIsNone(dashboard["rolloverCycleId"])
+        self.assertIsNone(dashboard["cycle"])
+        self.assertEqual(dashboard["currentDay"], 0)
+        self.assertEqual(dashboard["cycles"][0]["status"], "completed")
         self.assertEqual(self.client.post(cycle + "/rollover").status_code, 409)
-        self.assertEqual(len(self.client.get("/api/v1/dashboard").json["cycles"]), 2)
+        settings = {
+            "name": "Siklus 2", "startedAt": "2026-12-18",
+            "totalKg": 136.569, "totalBirds": 150, "totalCapital": 2500000,
+        }
+        new_cycle = self.client.post("/api/v1/cycles", json=settings)
+        self.assertEqual(new_cycle.status_code, 201)
+        previous_id = int(cycle.rsplit("/", 1)[1])
+        new_id = new_cycle.json["id"]
+        self.assertNotEqual(new_id, previous_id)
+        dashboard = self.client.get("/api/v1/dashboard").json
+        self.assertEqual(dashboard["currentDay"], 1)
+        for key, value in settings.items():
+            self.assertEqual(dashboard["cycle"][key], value)
+        for collection in ("orders", "sales", "losses", "predictions"):
+            self.assertEqual({item["cycleId"] for item in dashboard[collection]}, {previous_id})
+        settings["startedAt"] = "2026-12-19"
+        self.assertEqual(self.client.patch(f"/api/v1/cycles/{new_id}", json=settings).status_code, 200)
+        reloaded = self.client.get("/api/v1/dashboard").json
+        for key, value in settings.items():
+            self.assertEqual(reloaded["cycle"][key], value)
+        self.assertEqual(reloaded["orders"], dashboard["orders"])
+        self.assertEqual(reloaded["predictions"], dashboard["predictions"])
+        for number in (3, 4):
+            current = f"/api/v1/cycles/{new_id}"
+            for day in range(1, 4):
+                self.assertEqual(self.client.post(current + "/days/complete", json={"day": day}).status_code, 200)
+            closed = self.client.post(current + "/rollover")
+            self.assertEqual(closed.status_code, 200)
+            self.assertIsNone(closed.json["cycle"])
+            self.assertIsNone(closed.json["rolloverCycleId"])
+            self.assertEqual(closed.json["currentDay"], 0)
+            self.assertEqual(len(closed.json["cycles"]), number - 1)
+            settings.update(name=f"Siklus {number}", totalKg=number * 10, totalBirds=number * 11, totalCapital=number * 100000)
+            created = self.client.post("/api/v1/cycles", json=settings)
+            self.assertEqual(created.status_code, 201)
+            self.assertNotEqual(created.json["id"], new_id)
+            new_id = created.json["id"]
+            persisted = self.client.get("/api/v1/dashboard").json
+            self.assertEqual(persisted["currentDay"], 1)
+            for key, value in settings.items():
+                self.assertEqual(persisted["cycle"][key], value)
+            self.assertEqual(persisted["orders"], dashboard["orders"])
+            self.assertEqual(persisted["predictions"], dashboard["predictions"])

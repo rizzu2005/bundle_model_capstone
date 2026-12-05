@@ -30,6 +30,10 @@ class CycleName(Payload):
     name: str = Field(min_length=1, max_length=100)
 
 
+class HistoryExport(Payload):
+    sale_ids: list[str]
+
+
 class DailyAction(Payload):
     day: Day
 

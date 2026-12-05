@@ -24,3 +24,12 @@
 | Distribusi · Git/GitHub | Partial | Perubahan tercatat pada working tree Git. Publikasi versi ini menunggu tim. |
 | Distribusi · Kontrak disepakati lintas tim | Partial | Kontrak DS/ML tersedia di `dashboard/dash/KONTRAK_DAN_FORMAT_DATA.md`. Persetujuan endpoint baru dan Gen AI belum tercatat. |
 | Distribusi · Free-tier deploy | Pending | Target hosting dan akses akun belum ditetapkan. |
+
+### Database bersama untuk tim
+
+| Kriteria | Status | Verifikasi |
+| --- | --- | --- |
+| Konfigurasi Neon dan proteksi credential | Completed | URL pooled/direct, TLS, `.env` ignored dan respons database generik diuji di tingkat konfigurasi. |
+| Cadangan lokal dan Price List | Completed | Katalog dump diverifikasi. 9 harga seed cocok dengan data lokal. |
+| Migrasi dan smoke test Neon | Completed | TLS 1.3, migration 001–004, 8 tabel, 9 harga, siklus dan transaksi sintetis terverifikasi. |
+| Neon pada dua perangkat dan setelah idle | Pending | Uji dilakukan pada satu perangkat dengan PostgreSQL Neon. |

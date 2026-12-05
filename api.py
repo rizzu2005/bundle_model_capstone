@@ -7,8 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 import psycopg2
-from dotenv import load_dotenv
-from flask import Flask, request
+from flask import Flask, request, send_file
 from pydantic import ValidationError
 from waitress import serve
 from werkzeug.exceptions import HTTPException
@@ -16,7 +15,8 @@ from werkzeug.exceptions import HTTPException
 import model_siklus
 import operations as db
 from data_contract import grouped_data
-from schemas import Cycle, CycleName, DailyAction, Loss, LossTotals, Order, Prediction
+from history_export import XLSX_MIMETYPE, csv_report, excel_report, export_rows
+from schemas import Cycle, CycleName, DailyAction, HistoryExport, Loss, LossTotals, Order, Prediction
 
 
 LOGGER = logging.getLogger("apm-api")
@@ -87,7 +87,7 @@ def load_analytics():
     }
 
 
-load_dotenv()
+db.load_database_environment()
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 16_384
 
@@ -140,8 +140,9 @@ def duplicate(_error):
 
 
 @app.errorhandler(psycopg2.Error)
-def database_error(_error):
-    LOGGER.error("Operasi PostgreSQL gagal.", exc_info=True)
+def database_error(error):
+    LOGGER.error("Operasi PostgreSQL gagal (%s, SQLSTATE %s).",
+                 type(error).__name__, error.pgcode or "-")
     return {"detail": "Database pencatatan belum tersedia. Coba lagi setelah layanan pulih."}, 503
 
 
@@ -218,6 +219,20 @@ def prices():
         return {"prices": db.prices(cursor)}
 
 
+@app.post("/api/v1/history/export/<any(xlsx,csv):file_format>")
+def export_history(file_format):
+    selection = HistoryExport.model_validate(request.get_json())
+    with db.transaction() as cursor:
+        sales_by_id = {sale["id"]: sale for sale in db.dashboard(cursor)["sales"]}
+    sale_ids = dict.fromkeys(selection.sale_ids)
+    if sale_ids.keys() - sales_by_id.keys():
+        raise db.Conflict("Riwayat berubah. Muat ulang halaman sebelum mengekspor.")
+    rows = export_rows(sales_by_id[sale_id] for sale_id in sale_ids)
+    report, mimetype = (excel_report, XLSX_MIMETYPE) if file_format == "xlsx" else (csv_report, "text/csv")
+    return send_file(report(rows), mimetype=mimetype, as_attachment=True,
+                     download_name=f"riwayat-penjualan-apm.{file_format}")
+
+
 @app.post("/api/v1/cycles")
 def create_cycle():
     data = Cycle.model_validate(request.get_json())
@@ -290,8 +305,8 @@ def complete_cycle(cycle_id):
 @app.post("/api/v1/cycles/<int:cycle_id>/rollover")
 def rollover_cycle(cycle_id):
     with db.transaction(write=True) as cursor:
-        next_cycle = db.rollover_cycle(cursor, cycle_id)
-        return {**db.dashboard(cursor), "rolloverCycleId": next_cycle["id"] if next_cycle else None}
+        db.finish_cycle(cursor, cycle_id)
+        return {**db.dashboard(cursor), "rolloverCycleId": None}
 
 
 @app.post("/api/v1/cycles/<int:cycle_id>/predictions")
