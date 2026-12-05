@@ -1,0 +1,247 @@
+import os
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+import psycopg2
+from psycopg2 import sql
+
+import operations
+from api import app
+
+
+class ApiTest(unittest.TestCase):
+    def setUp(self):
+        self.client = app.test_client()
+
+    def test_invalid_prediction_is_rejected(self):
+        result = self.client.post("/api/predict", json={"penjualan_kg": [0, None, 1]})
+        self.assertEqual(result.status_code, 400)
+        self.assertIn("detail", result.json)
+
+    def test_analytics_uses_team_dataset(self):
+        result = self.client.get("/api/v1/analytics")
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json["source"], "dashboard/dash/data")
+        self.assertTrue(result.json["daily"])
+
+    def test_prediction_preserves_legacy_contract(self):
+        for day in range(1, 4):
+            result = self.client.post("/api/predict", json={
+                "total_ayam_kg": 1800,
+                "harga_beli_per_kg": 35000,
+                "harga_jual_per_kg": 40000,
+                "penjualan_kg": [600] * day + [None] * (3 - day),
+                "hari_mulai": 0,
+            })
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.json["hari_terisi"], day)
+
+
+@unittest.skipUnless(os.getenv("APM_TEST_DATABASE_URL"), "Atur APM_TEST_DATABASE_URL untuk uji PostgreSQL.")
+class OperationalTest(unittest.TestCase):
+    def setUp(self):
+        database = os.environ["APM_TEST_DATABASE_URL"]
+        schema = f"apm_test_{uuid4().hex}"
+        admin = psycopg2.connect(database)
+        self.addCleanup(admin.close)
+        admin.autocommit = True
+        with admin.cursor() as cursor:
+            cursor.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
+
+        def drop_schema():
+            with admin.cursor() as cursor:
+                cursor.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
+
+        self.addCleanup(drop_schema)
+        config = patch.dict(os.environ, {
+            "DATABASE_URL": psycopg2.extensions.make_dsn(database, options=f"-c search_path={schema}")
+        })
+        config.start()
+        self.addCleanup(config.stop)
+        operations.migrate()
+        operations.migrate()
+        self.client = app.test_client()
+
+    def create(self, name="Uji 1"):
+        response = self.client.post("/api/v1/cycles", json={
+            "name": name, "startedAt": "2026-12-05", "totalKg": 10,
+            "totalBirds": 10, "totalCapital": 350000,
+        })
+        self.assertEqual(response.status_code, 201, response.json)
+        return f"/api/v1/cycles/{response.json['id']}"
+
+    def test_three_days_stock_and_history(self):
+        cycle = self.create()
+        self.assertEqual(self.client.get("/api/v1/health").json["database"], "ready")
+        state = self.client.get("/api/v1/data").json
+        self.assertEqual(state["actual"]["sales"], [])
+        self.assertEqual(state["actual"]["current_stock"]["book_kg"], 10)
+        self.assertIsNone(state["actual"]["operating_expenses"])
+        self.assertEqual(state["business"]["price_list"][1]["price_rp_per_bird"], 28000)
+        incomplete = self.client.post(cycle + "/predictions", json={"day": 1})
+        self.assertEqual(incomplete.status_code, 409)
+        order = {"id": str(uuid4()), "day": 1, "quantity": 2, "weight": 0.65, "customerName": "Uji"}
+        result = self.client.post(cycle + "/orders", json=order)
+        self.assertEqual(result.status_code, 201, result.json)
+        self.assertEqual(result.json["sales"][0]["revenue"], 56000)
+        self.assertEqual(result.json["sales"][0]["kg"], 1.3)
+        self.assertEqual(self.client.post(cycle + "/orders", json=order).status_code, 200)
+        excess = {**order, "id": str(uuid4()), "quantity": 9}
+        self.assertEqual(self.client.post(cycle + "/orders", json=excess).status_code, 409)
+        loss = {"id": str(uuid4()), "day": 1, "kind": "mortality", "weight": 0.7, "birds": 1}
+        self.assertEqual(self.client.post(cycle + "/losses", json=loss).status_code, 201)
+        self.assertEqual(self.client.post(cycle + "/losses", json=loss).status_code, 200)
+        self.assertEqual(self.client.post(cycle + "/complete").status_code, 409)
+        for day in range(1, 4):
+            path = cycle + "/days/complete"
+            self.assertEqual(self.client.post(path, json={"day": day}).status_code, 200)
+            self.assertEqual(self.client.post(path, json={"day": day}).status_code, 409)
+            result = self.client.post(cycle + "/predictions", json={"day": day})
+            self.assertEqual(result.status_code, 200, result.json)
+            self.assertEqual(result.json["predictions"][0]["hari_terisi"], day)
+            self.assertEqual(result.json["sales"][day - 1]["kg"], 1.3 if day == 1 else 0)
+        response = self.client.get("/api/v1/data")
+        self.assertEqual(response.status_code, 200, response.json)
+        state = response.json
+        self.assertEqual(state["actual"]["current_stock"]["book_kg"], 8)
+        self.assertEqual(state["actual"]["current_stock"]["book_birds"], 7)
+        self.assertEqual(state["actual"]["orders"][0]["price_rp_per_bird"], 28000)
+        self.assertEqual(state["actual"]["stock_losses"][0]["dead_birds"], 1)
+        self.assertEqual(state["actual"]["sales"][1]["revenue_rp"], 0)
+        self.assertIsNone(state["actual"]["sales"][1]["average_sell_price_rp_per_kg"])
+        forecast = state["predictions"][0]
+        self.assertEqual(forecast["cycle_id"], state["business"]["active_cycle_id"])
+        self.assertEqual(forecast["input_source"], "postgresql")
+        self.assertEqual(forecast["target_period"], {"kind": "cycle", "start_day": 1, "end_day": 3})
+        self.assertEqual(forecast["input_through_day"], 3)
+        self.assertEqual(forecast["inputs"]["penjualan_kg"], [1.3, 0, 0])
+        self.assertEqual(state["predictions"][-1]["inputs"]["penjualan_kg"], [1.3, None, None])
+        self.assertEqual(forecast["model_artifact"], "model_hari3.joblib")
+        self.assertIsNone(forecast["model_version"])
+        self.assertTrue(forecast["created_at"])
+        self.assertEqual(self.client.post(cycle + "/complete").status_code, 200)
+        self.create("Uji 2")
+        dashboard = app.test_client().get("/api/v1/dashboard").json
+        self.assertEqual(dashboard["cycle"]["name"], "Uji 2")
+        self.assertEqual(len(dashboard["orders"]), 1)
+        self.assertEqual(len(dashboard["losses"]), 1)
+        self.assertEqual(len(dashboard["sales"]), 3)
+        self.assertEqual(len(dashboard["predictions"]), 3)
+        self.assertNotIn("modelInputs", dashboard["predictions"][0])
+
+    def test_database_failure_is_json(self):
+        with patch.dict(os.environ, {"DATABASE_URL": ""}):
+            response = self.client.get("/api/v1/dashboard")
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("detail", response.json)
+
+    def test_legacy_import_preserves_history_and_current_stock(self):
+        from import_legacy import import_snapshot
+
+        snapshot = {
+            "cycle": {"name": "Aktif", "startedAt": "2026-12-04", "totalKg": 10,
+                      "totalBirds": 10, "totalCapital": 350000},
+            "currentDay": 2,
+            "completedDays": ["Aktif:day:1"],
+            "orders": [{
+                "id": "pesanan-1", "type": "customer", "cycleName": "Aktif", "day": 1,
+                "date": "2026-12-04", "quantity": 2, "weightPerBird": 0.65,
+                "pricePerBird": 28000, "totalKg": 1.3, "totalPrice": 56000,
+            }],
+            "sales": [
+                {"id": "lama", "cycleName": "Lampau", "day": 1, "date": "2026-11-01", "kg": 2},
+                {"id": "pesanan-1", "cycleName": "Aktif", "day": 1, "date": "2026-12-04",
+                 "kg": 1.3, "revenue": 56000},
+            ],
+        }
+        invalid = {**snapshot, "sales": snapshot["sales"][:1]}
+        with self.assertRaises(ValueError):
+            import_snapshot(invalid)
+        self.assertIsNone(self.client.get("/api/v1/dashboard").json["cycle"])
+        imported = import_snapshot(snapshot)
+        result = self.client.get("/api/v1/dashboard").json
+        self.assertEqual(result["cycle"]["id"], imported)
+        self.assertEqual(result["currentDay"], 2)
+        self.assertEqual(result["orders"][0]["date"], "2026-12-04")
+        self.assertEqual(len(result["sales"]), 2)
+        self.assertEqual(result["sales"][1]["revenue"], 56000)
+        legacy = self.client.get("/api/v1/data").json["actual"]["sales"][0]
+        self.assertEqual(legacy["source"], "legacy_import")
+        self.assertIsNone(legacy["revenue_rp"])
+        with self.assertRaises(operations.Conflict):
+            import_snapshot(snapshot)
+
+    def test_cycle_loss_totals_replace_weights_without_double_counting(self):
+        cycle = self.create()
+        legacy = {"id": str(uuid4()), "day": 1, "kind": "mortality", "weight": 0.5, "birds": 1}
+        self.assertEqual(self.client.post(cycle + "/losses", json=legacy).status_code, 201)
+        payload = {"day": 1, "shrinkage_kg": 0.75, "mortality_kg": 1.25}
+        for _ in range(2):
+            response = self.client.patch(cycle + "/losses", json=payload)
+            self.assertEqual(response.status_code, 200, response.json)
+            losses = {item["kind"]: item for item in response.json["losses"]}
+            self.assertEqual(losses["shrinkage"]["kg"], 0.75)
+            self.assertEqual(losses["mortality"]["kg"], 1.25)
+            self.assertEqual(losses["mortality"]["birds"], 1)
+        self.assertEqual(self.client.post(cycle + "/losses", json=legacy).status_code, 200)
+        self.assertEqual(self.client.get("/api/v1/data").json["actual"]["current_stock"]["book_kg"], 8)
+        self.assertEqual(self.client.patch(cycle + "/losses", json={**payload, "mortality_kg": 10}).status_code, 409)
+        self.assertEqual(self.client.post(cycle + "/days/complete", json={"day": 1}).status_code, 200)
+        self.assertEqual(self.client.patch(cycle + "/losses", json={**payload, "day": 2, "shrinkage_kg": 0}).status_code, 409)
+        updated = self.client.patch(cycle + "/losses", json={"day": 2, "shrinkage_kg": 1, "mortality_kg": 2})
+        self.assertEqual(updated.status_code, 200, updated.json)
+        new_loss = next(row for row in updated.json["losses"] if row["day"] == 2 and row["kind"] == "mortality")
+        self.assertEqual(new_loss["kg"], 0.75)
+        self.assertIsNone(new_loss["birds"])
+        self.assertEqual(self.client.get("/api/v1/data").json["actual"]["current_stock"]["book_kg"], 7)
+
+    def test_history_rename_and_archive_keep_recorded_orders(self):
+        cycle = self.create("Siklus untuk riwayat")
+        self.assertEqual(self.client.delete(cycle).status_code, 409)
+        change = self.client.patch(cycle + "/name", json={"name": "Siklus aktif diperbarui"})
+        self.assertEqual(change.status_code, 200, change.json)
+        self.assertEqual(change.json["cycle"]["name"], "Siklus aktif diperbarui")
+        order = {"id": str(uuid4()), "day": 1, "quantity": 2, "weight": 0.65}
+        self.assertEqual(self.client.post(cycle + "/orders", json=order).status_code, 201)
+        for day in range(1, 4):
+            self.assertEqual(self.client.post(cycle + "/days/complete", json={"day": day}).status_code, 200)
+        self.assertEqual(self.client.post(cycle + "/complete").status_code, 200)
+        change = self.client.patch(cycle + "/name", json={"name": "Riwayat diperbarui"})
+        self.assertEqual(change.status_code, 200, change.json)
+        self.assertEqual(change.json["orders"][0]["cycleName"], "Riwayat diperbarui")
+        for _ in range(2):
+            archived = self.client.delete(cycle)
+            self.assertEqual(archived.status_code, 200, archived.json)
+            self.assertEqual(archived.json["cycles"], [])
+            self.assertEqual(archived.json["sales"], [])
+            self.assertEqual(archived.json["orders"], [])
+            self.assertEqual(archived.json["reservedCycleNames"], ["Riwayat diperbarui"])
+        with operations.transaction() as cursor:
+            cursor.execute("SELECT count(*) AS count FROM orders WHERE id=%s", (order["id"],))
+            self.assertEqual(cursor.fetchone()["count"], 1)
+
+    def test_rollover_keeps_history_and_carries_only_remaining_stock(self):
+        cycle = self.create("Siklus 1")
+        self.assertEqual(self.client.post(cycle + "/rollover").status_code, 409)
+        self.assertEqual(self.client.post(cycle + "/orders", json={
+            "id": str(uuid4()), "day": 1, "quantity": 2, "weight": 1,
+        }).status_code, 201)
+        self.assertEqual(self.client.post(cycle + "/losses", json={
+            "id": str(uuid4()), "day": 1, "kind": "mortality", "weight": 1, "birds": 1,
+        }).status_code, 201)
+        for day in range(1, 4):
+            self.assertEqual(self.client.post(cycle + "/days/complete", json={"day": day}).status_code, 200)
+        response = self.client.post(cycle + "/rollover")
+        self.assertEqual(response.status_code, 200, response.json)
+        dashboard = response.json
+        self.assertEqual(dashboard["rolloverCycleId"], dashboard["cycle"]["id"])
+        self.assertEqual(dashboard["cycle"]["name"], "Siklus 2")
+        self.assertEqual(dashboard["cycle"]["totalKg"], 7)
+        self.assertEqual(dashboard["cycle"]["totalBirds"], 7)
+        self.assertEqual(dashboard["cycle"]["totalCapital"], 245000)
+        self.assertEqual(dashboard["currentDay"], 1)
+        self.assertEqual(dashboard["cycles"][1]["status"], "completed")
+        self.assertEqual(len(dashboard["orders"]), 1)
+        self.assertEqual(self.client.post(cycle + "/rollover").status_code, 409)
+        self.assertEqual(len(self.client.get("/api/v1/dashboard").json["cycles"]), 2)

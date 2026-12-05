@@ -1,13 +1,22 @@
+import csv
 import json
 import logging
-import csv
+import os
 from collections import defaultdict
 from datetime import datetime
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import psycopg2
+from dotenv import load_dotenv
+from flask import Flask, request
+from pydantic import ValidationError
+from waitress import serve
+from werkzeug.exceptions import HTTPException
+
 import model_siklus
-from xgboost.core import XGBoostError
+import operations as db
+from data_contract import grouped_data
+from schemas import Cycle, CycleName, DailyAction, Loss, LossTotals, Order, Prediction
 
 
 LOGGER = logging.getLogger("apm-api")
@@ -78,80 +87,229 @@ def load_analytics():
     }
 
 
-class ApiHandler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        if self.path == "/api/analytics":
-            try:
-                self._send_json(200, load_analytics())
-            except (OSError, KeyError, ValueError):
-                LOGGER.exception("Gagal membaca data analisis dashboard.")
-                self._send_json(500, {"detail": "Data analisis pada folder dashboard tidak dapat dibaca."})
-            return
-        if self.path != "/api/health":
-            self._send_json(404, {"detail": "Rute tidak ditemukan."})
-            return
-        self._send_json(200, {"status": "ok", "model": "ready"})
+load_dotenv()
+app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 16_384
 
-    def do_POST(self):
-        if self.path != "/api/predict":
-            self._send_json(404, {"detail": "Rute tidak ditemukan."})
-            return
 
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-            if length <= 0 or length > 16_384:
-                self._send_json(400, {"detail": "Ukuran permintaan tidak valid."})
-                return
-            payload = json.loads(self.rfile.read(length))
-            result = model_siklus.predict_cycle(
-                total_ayam_kg=payload["total_ayam_kg"],
-                harga_beli_per_kg=payload["harga_beli_per_kg"],
-                harga_jual_per_kg=payload["harga_jual_per_kg"],
-                penjualan_kg=payload["penjualan_kg"],
-                hari_mulai=payload.get("hari_mulai", 0),
-            )
-            result["estimasi_penyusutan"] = model_siklus.estimasi_penyusutan(
-                total_ayam_kg=payload["total_ayam_kg"],
-                penjualan_kg=payload["penjualan_kg"],
-            )
-        except (json.JSONDecodeError, KeyError, TypeError) as error:
-            self._send_json(400, {"detail": f"Data permintaan tidak lengkap atau tidak valid: {error}"})
-            return
-        except XGBoostError:
-            LOGGER.exception("Model XGBoost gagal memuat atau memproses prediksi.")
-            self._send_json(500, {"detail": "Model hari pertama gagal memuat. Periksa versi atau file model XGBoost."})
-        except ValueError as error:
-            self._send_json(400, {"detail": str(error)})
-        except Exception:
-            LOGGER.exception("Model gagal memproses prediksi.")
-            self._send_json(500, {"detail": "Model gagal memproses prediksi. Periksa log layanan."})
-            return
+class ModelUnavailable(Exception):
+    pass
 
-        self._send_json(200, result)
 
-    def _send_json(self, status, payload):
-        encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(encoded)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(encoded)
+@app.after_request
+def response_headers(response):
+    response.headers["Cache-Control"] = "no-store"
+    origin = request.headers.get("Origin")
+    allowed = {s.strip() for s in os.getenv("CORS_ORIGINS", "").split(",") if s.strip()}
+    if origin and origin in allowed:
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type"
+        response.headers["Access-Control-Allow-Methods"] = "GET, POST, PATCH, DELETE, OPTIONS"
+        response.vary.add("Origin")
+    return response
 
-    def log_message(self, format_string, *args):
-        LOGGER.info("%s - %s", self.address_string(), format_string % args)
+
+@app.errorhandler(ValidationError)
+def invalid_payload(error):
+    fields = sorted({".".join(map(str, item["loc"])) for item in error.errors() if item["loc"]})
+    suffix = f" Periksa kolom: {', '.join(fields)}." if fields else ""
+    return {"detail": "Data permintaan tidak lengkap atau tidak valid." + suffix}, 400
+
+
+@app.errorhandler(HTTPException)
+def http_error(error):
+    messages = {400: "JSON permintaan tidak valid.", 404: "Rute tidak ditemukan.",
+                405: "Metode HTTP tidak didukung.", 413: "Permintaan terlalu besar.",
+                415: "Kirim permintaan dalam format JSON."}
+    return {"detail": messages.get(error.code, "Permintaan gagal diproses.")}, error.code
+
+
+@app.errorhandler(db.Conflict)
+def conflict(error):
+    return {"detail": str(error)}, 409
+
+
+@app.errorhandler(db.Missing)
+def not_found(error):
+    return {"detail": str(error)}, 404
+
+
+@app.errorhandler(psycopg2.errors.UniqueViolation)
+def duplicate(_error):
+    return {"detail": "Nama siklus sudah digunakan atau masih ada siklus aktif."}, 409
+
+
+@app.errorhandler(psycopg2.Error)
+def database_error(_error):
+    LOGGER.error("Operasi PostgreSQL gagal.", exc_info=True)
+    return {"detail": "Database pencatatan belum tersedia. Coba lagi setelah layanan pulih."}, 503
+
+
+@app.errorhandler(ModelUnavailable)
+def unavailable_model(_error):
+    return {"detail": "Model prediksi tidak tersedia. Catatan yang sudah disimpan tetap tersedia."}, 503
+
+
+@app.errorhandler(Exception)
+def unexpected_error(_error):
+    LOGGER.error("Permintaan API gagal.", exc_info=True)
+    return {"detail": "Layanan gagal memproses permintaan."}, 500
+
+
+def predict(inputs):
+    try:
+        result = model_siklus.predict_cycle(**inputs)
+        result["estimasi_penyusutan"] = model_siklus.estimasi_penyusutan(
+            inputs["total_ayam_kg"], inputs["penjualan_kg"]
+        )
+        return result
+    except Exception as error:
+        LOGGER.exception("Model gagal memproses prediksi.")
+        raise ModelUnavailable from error
+
+
+@app.get("/api/health")
+@app.get("/api/v1/health")
+def health():
+    model_files = all(Path(__file__).with_name(f"model_hari{day}.joblib").is_file() for day in range(1, 4))
+    try:
+        with db.transaction() as cursor:
+            cursor.execute("SELECT 1 FROM cycles LIMIT 1")
+        available = True
+    except psycopg2.Error:
+        available = False
+    return {"status": "ok", "model": "files_present" if model_files else "missing",
+            "database": "ready" if available else "unavailable"}
+
+
+@app.get("/api/analytics")
+@app.get("/api/v1/analytics")
+def analytics():
+    try:
+        return load_analytics()
+    except (OSError, KeyError, ValueError):
+        LOGGER.exception("Gagal membaca dataset tim Data Science.")
+        return {"detail": "Data analisis pada folder dashboard tidak dapat dibaca."}, 503
+
+
+@app.post("/api/predict")
+def legacy_prediction():
+    return predict(Prediction.model_validate(request.get_json()).model_dump())
+
+
+@app.get("/api/v1/dashboard")
+def dashboard():
+    with db.transaction() as cursor:
+        return db.dashboard(cursor)
+
+
+@app.get("/api/v1/data")
+def operational_data():
+    with db.transaction() as cursor:
+        dashboard_data = db.dashboard(cursor, include_prediction_details=True)
+        active_cycle = dashboard_data["cycle"]
+        stock = db.used_stock(cursor, active_cycle["id"]) if active_cycle else None
+        return grouped_data(dashboard_data, db.prices(cursor), stock)
+
+
+@app.get("/api/v1/prices")
+def prices():
+    with db.transaction() as cursor:
+        return {"prices": db.prices(cursor)}
+
+
+@app.post("/api/v1/cycles")
+def create_cycle():
+    data = Cycle.model_validate(request.get_json())
+    with db.transaction(write=True) as cursor:
+        result = db.save_cycle(cursor, data)
+    return result, 201
+
+
+@app.patch("/api/v1/cycles/<int:cycle_id>")
+def update_cycle(cycle_id):
+    data = Cycle.model_validate(request.get_json())
+    with db.transaction(write=True) as cursor:
+        return db.save_cycle(cursor, data, cycle_id)
+
+
+@app.patch("/api/v1/cycles/<int:cycle_id>/name")
+def rename_cycle(cycle_id):
+    data = CycleName.model_validate(request.get_json())
+    with db.transaction(write=True) as cursor:
+        db.rename_cycle(cursor, cycle_id, data.name)
+        return db.dashboard(cursor)
+
+
+@app.delete("/api/v1/cycles/<int:cycle_id>")
+def archive_cycle(cycle_id):
+    with db.transaction(write=True) as cursor:
+        db.archive_cycle(cursor, cycle_id)
+        return db.dashboard(cursor)
+
+
+@app.post("/api/v1/cycles/<int:cycle_id>/orders")
+def create_order(cycle_id):
+    data = Order.model_validate(request.get_json())
+    with db.transaction(write=True) as cursor:
+        created = db.add_order(cursor, cycle_id, data)
+        return db.dashboard(cursor), 201 if created else 200
+
+
+@app.post("/api/v1/cycles/<int:cycle_id>/losses")
+def create_loss(cycle_id):
+    data = Loss.model_validate(request.get_json())
+    with db.transaction(write=True) as cursor:
+        created = db.add_loss(cursor, cycle_id, data)
+        return db.dashboard(cursor), 201 if created else 200
+
+
+@app.patch("/api/v1/cycles/<int:cycle_id>/losses")
+def update_loss_totals(cycle_id):
+    data = LossTotals.model_validate(request.get_json())
+    with db.transaction(write=True) as cursor:
+        db.set_loss_totals(cursor, cycle_id, data)
+        return db.dashboard(cursor)
+
+
+@app.post("/api/v1/cycles/<int:cycle_id>/days/complete")
+def complete_day(cycle_id):
+    data = DailyAction.model_validate(request.get_json())
+    with db.transaction(write=True) as cursor:
+        db.complete_day(cursor, cycle_id, data.day)
+        return db.dashboard(cursor)
+
+
+@app.post("/api/v1/cycles/<int:cycle_id>/complete")
+def complete_cycle(cycle_id):
+    with db.transaction(write=True) as cursor:
+        db.finish_cycle(cursor, cycle_id)
+        return db.dashboard(cursor)
+
+
+@app.post("/api/v1/cycles/<int:cycle_id>/rollover")
+def rollover_cycle(cycle_id):
+    with db.transaction(write=True) as cursor:
+        next_cycle = db.rollover_cycle(cursor, cycle_id)
+        return {**db.dashboard(cursor), "rolloverCycleId": next_cycle["id"] if next_cycle else None}
+
+
+@app.post("/api/v1/cycles/<int:cycle_id>/predictions")
+def create_prediction(cycle_id):
+    data = DailyAction.model_validate(request.get_json())
+    with db.transaction() as cursor:
+        inputs = db.prediction_inputs(cursor, cycle_id, data.day)
+    result = predict(inputs)
+    with db.transaction(write=True) as cursor:
+        if inputs != db.prediction_inputs(cursor, cycle_id, data.day):
+            raise db.Conflict("Data penjualan berubah. Ulangi prediksi.")
+        db.store_prediction(cursor, cycle_id, data.day, inputs, result, f"model_hari{data.day}.joblib")
+        return db.dashboard(cursor)
 
 
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    server = ThreadingHTTPServer(("127.0.0.1", 8000), ApiHandler)
-    LOGGER.info("APM model API berjalan di http://127.0.0.1:8000")
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        LOGGER.info("APM model API dihentikan.")
-    finally:
-        server.server_close()
+    serve(app, host=os.getenv("API_HOST", "127.0.0.1"), port=int(os.getenv("API_PORT", "8000")))
 
 
 if __name__ == "__main__":
