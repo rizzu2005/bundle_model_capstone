@@ -1,3 +1,4 @@
+import apmLogo from "./assets/logo-angga-putra-mandiri-sidebar.png";
 import { createOrderId, requestApi } from "./api";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -25,7 +26,6 @@ import {
   Save,
   Settings2,
   Info,
-  Tag,
   TrendingUp,
   Trash2,
   X,
@@ -41,24 +41,21 @@ const EMPTY_STATE = {
 function dashboardState(data) {
   if (data.cycle) return data;
 
-  const usedNumbers = new Set();
   const cycleNames = [
     ...(data.reservedCycleNames ?? []),
     ...data.cycles.map((cycle) => cycle.name),
     ...data.sales.filter((sale) => sale.cycleId == null).map((sale) => sale.cycleName),
   ];
-  for (const name of cycleNames) {
+  const lastNumber = cycleNames.reduce((highest, name) => {
     const number = name?.trim().match(/^Siklus\s+(\d+)$/i);
-    if (number) usedNumbers.add(Number(number[1]));
-  }
-  let nextNumber = 1;
-  while (usedNumbers.has(nextNumber)) nextNumber += 1;
+    return number ? Math.max(highest, Number(number[1])) : highest;
+  }, 0);
 
   return {
     ...data,
     cycle: {
       ...EMPTY_STATE.cycle,
-      name: `Siklus ${nextNumber}`,
+      name: `Siklus ${lastNumber + 1}`,
       startedAt: data.date,
     },
   };
@@ -134,9 +131,9 @@ function GroupedNumberInput({ value, onChange, fractionDigits = 0, allowZero = f
     value={display} onChange={changeValue} placeholder={placeholder} required />;
 }
 
-function IconButton({ label, onClick, children, className = "", disabled = false, title = label }) {
+function IconButton({ label, onClick, children, className = "", disabled = false, title = label, pressed, controls }) {
   return (
-    <button className={`icon-button ${className}`} type="button" aria-label={label} title={title} onClick={onClick} disabled={disabled}>
+    <button className={`icon-button ${className}`} type="button" aria-label={label} aria-pressed={pressed} aria-controls={controls} title={title} onClick={onClick} disabled={disabled}>
       {children}
     </button>
   );
@@ -177,13 +174,14 @@ function App() {
   const [historyStatus, setHistoryStatus] = useState("");
   const [historyDate, setHistoryDate] = useState("");
   const [historySelection, setHistorySelection] = useState(undefined);
+  const historyDetailRef = useRef(null);
   const [historyTab, setHistoryTab] = useState("Ringkasan");
   const [renameDraft, setRenameDraft] = useState(null);
   const [archiveDraft, setArchiveDraft] = useState(null);
   const [historyActionError, setHistoryActionError] = useState("");
   const [showRecordingMenu, setShowRecordingMenu] = useState(false);
   const [showLossModal, setShowLossModal] = useState(false);
-  const [lossDraft, setLossDraft] = useState({ shrinkage: 0, mortality: 0 });
+  const [lossDraft, setLossDraft] = useState({ shrinkage: "", mortality: "" });
   const [analyticsPeriod, setAnalyticsPeriod] = useState("30");
   const [cycleDraft, setCycleDraft] = useState(saved.cycle);
   const [orderDraft, setOrderDraft] = useState({
@@ -430,7 +428,7 @@ function App() {
     if (busy) return;
     if (!saved.cycle.id) {
       setShowCompleteDay(false);
-      openCycleSettings();
+      setNotice("Atur stok awal melalui Kelola Siklus sebelum menyelesaikan pencatatan.");
       return;
     }
     if (todayComplete) return;
@@ -493,11 +491,11 @@ function App() {
         const data = await requestApi(`/cycles/${saved.cycle.id}/rollover`, { method: "POST" });
         setSaved(dashboardState(data));
         setShowCloseCycle(false);
-        setShowCycleModal(false);
+        setPendingStartDate(null);
+        setOrderDraft({ quantity: "", weight: "", customerName: "" });
+        setOrderError("");
         setModelError("");
-        setNotice(data.rolloverCycleId
-          ? "Siklus ditutup dan sisa stok dibawa ke siklus baru."
-          : "Siklus ditutup. Atur stok awal untuk memulai siklus baru.");
+        setNotice("Siklus ditutup. Atur stok awal untuk memulai siklus baru.");
       } catch (error) {
         setCloseCycleError(error.message);
       }
@@ -562,14 +560,31 @@ function App() {
   }
 
   function openCycleSettings() {
+    const cycle = saved.cycle;
     setCycleDraft({
-      ...saved.cycle,
+      ...cycle,
       startedAt: cycleStartDate,
-      totalBirds: saved.cycle.id ? saved.cycle.totalBirds : "",
-      totalCapital: saved.cycle.id ? saved.cycle.totalCapital : "",
-      totalBirdsAtOpen: saved.cycle.totalBirds,
+      totalBirds: cycle.id ? cycle.totalBirds : "",
+      totalCapital: cycle.id ? cycle.totalCapital : "",
+      totalBirdsAtOpen: cycle.totalBirds,
     });
     setShowCycleModal(true);
+  }
+
+  function showHistoryDetail(cycleKey) {
+    setHistorySelection(cycleKey);
+    setHistoryTab("Ringkasan");
+    requestAnimationFrame(() => {
+      const panel = historyDetailRef.current;
+      if (!panel) return;
+      const stacked = panel.getBoundingClientRect().top >= panel.previousElementSibling.getBoundingClientRect().bottom;
+      panel.focus({ preventScroll: true });
+      panel.scrollIntoView({
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+        block: stacked ? "start" : "nearest",
+        inline: "nearest",
+      });
+    });
   }
 
   function startHistoryAction(setDraft, cycle) {
@@ -609,24 +624,22 @@ function App() {
     });
   }
 
-  function exportCsv(sales = filteredSales) {
-    const rows = [
-      ["Tanggal", "Siklus", "Hari", "Penjualan (kg)", "Omzet", "Catatan"],
-      ...sales.map((sale) => [
-        sale.date,
-        sale.cycleName,
-        `Hari ${sale.day}`,
-        sale.kg,
-        Number(sale.revenue ?? sale.kg * PRICE_PER_KG),
-        sale.note,
-      ]),
-    ];
-    const csv = rows.map((row) => row.map((field) => `"${String(field ?? "").replaceAll('"', '""')}"`).join(",")).join("\r\n");
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
-    link.download = "riwayat-penjualan-apm.csv";
-    link.click();
-    URL.revokeObjectURL(link.href);
+  async function exportExcel(sales = filteredSales) {
+    try {
+      const file = await requestApi("/history/export/xlsx", {
+        method: "POST",
+        body: { sale_ids: sales.map((sale) => sale.id) },
+        responseType: "blob",
+      });
+      const url = URL.createObjectURL(file);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "riwayat-penjualan-apm.xlsx";
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      setNotice(error.message);
+    }
   }
 
   const nav = [
@@ -639,11 +652,7 @@ function App() {
       {mobileNavOpen && <button className="mobile-backdrop" aria-label="Tutup menu" onClick={() => setMobileNavOpen(false)} />}
       <aside className={`sidebar ${mobileNavOpen ? "sidebar-open" : ""}`}>
         <div className="brand">
-          <div className="brand-mark"><span>dp</span></div>
-          <div>
-            <strong>APM</strong>
-            <span>Angga Putra Mandiri</span>
-          </div>
+          <img className="brand-logo" src={apmLogo} alt="Logo Angga Putra Mandiri" />
           <IconButton label="Tutup menu" className="sidebar-close" onClick={() => setMobileNavOpen(false)}><X size={18} /></IconButton>
         </div>
         <div className="sidebar-label">MENU UTAMA</div>
@@ -728,18 +737,6 @@ function App() {
                         <StockStat icon={AlertTriangle} title="Susut & mati" value={formatKg(actualLossKg)} />
                       </div>
                     </div>
-                  </div>
-                  <div className="price-card" aria-label="Daftar harga jual">
-                    <div className="price-card-header"><Tag size={14} /> PRICE LIST</div>
-                    <div className="price-list-rows">
-                      {priceList.map(({ weight, price }) => (
-                        <div className="price-row" key={weight}>
-                          <span>{formatWeight(weight)}</span>
-                          <strong>{formatRupiah(price)}</strong>
-                        </div>
-                      ))}
-                    </div>
-
                   </div>
                 </div>
                 {prediction?.peringatan?.length > 0 && (
@@ -837,7 +834,7 @@ function App() {
               <div className="page-heading">
                 <IconButton label="Buka menu" className="menu-toggle" onClick={() => setMobileNavOpen(true)}><Menu size={20} /></IconButton>
                 <div><h1><ClipboardList size={22} /> Riwayat Prediksi</h1><p>Kumpulan hasil pencatatan dan prediksi setiap siklus.</p></div>
-                <button className="button button-green" type="button" onClick={() => exportCsv()}><Download size={16} /> Ekspor CSV</button>
+                <button className="button button-green" type="button" onClick={() => exportExcel()}><Download size={16} /> Ekspor Excel</button>
               </div>
               <div className="history-filters">
                 <input type="search" aria-label="Cari siklus atau tanggal" placeholder="Cari siklus atau tanggal" value={historySearch} onChange={(event) => setHistorySearch(event.target.value)} />
@@ -855,9 +852,11 @@ function App() {
                       <td>{cycle.prediction ? `${cycle.prediction.profit_pct > 0 ? "+" : ""}${cycle.prediction.profit_pct}%` : "—"}</td>
                       <td><PredictionBadge prediction={cycle.prediction} /></td>
                       <td><div className="history-row-actions">
-                        <IconButton label={`Lihat ${cycle.name}`} onClick={() => { setHistorySelection(cycle.key); setHistoryTab("Ringkasan"); }}><Eye size={15} /></IconButton>
+                        <IconButton label={`Lihat detail ${cycle.name}`} title="Lihat Detail"
+                          pressed={cycle.key === selectedHistory?.key} controls={selectedHistory ? "history-cycle-detail" : undefined}
+                          onClick={() => showHistoryDetail(cycle.key)}><Eye size={15} /></IconButton>
                         <IconButton label={`Edit ${cycle.name}`} disabled={!cycle.id || busy} onClick={() => startHistoryAction(setRenameDraft, cycle)}><Pencil size={15} /></IconButton>
-                        <IconButton label={`Ekspor ${cycle.name}`} onClick={() => exportCsv(cycle.sales)}><Download size={15} /></IconButton>
+                        <IconButton label={`Ekspor ${cycle.name}`} onClick={() => exportExcel(cycle.sales)}><Download size={15} /></IconButton>
                         <IconButton className="history-delete-button" label={`Hapus ${cycle.name}`}
                           title={cycle.status === "active" ? "Selesaikan siklus sebelum menghapusnya dari riwayat" : `Hapus ${cycle.name}`}
                           disabled={!cycle.id || cycle.status !== "completed" || busy} onClick={() => startHistoryAction(setArchiveDraft, cycle)}><Trash2 size={15} /></IconButton>
@@ -866,7 +865,7 @@ function App() {
                   </table></div> : <EmptyTable onAdd={openOrderForm} />}
                   <div className="history-count"><span>Menampilkan {history.length} siklus.</span>{history.length > 0 && <span className="history-scroll-hint">Geser tabel untuk melihat semua kolom.</span>}</div>
                 </section>
-                {selectedHistory && <section className="panel history-detail" aria-label="Detail siklus">
+                {selectedHistory && <section ref={historyDetailRef} id="history-cycle-detail" tabIndex={-1} className="panel history-detail" aria-label="Detail siklus">
                   <div className="history-detail-head">
                     <span className="record-icon"><ClipboardList size={18} /></span>
                     <div className="history-detail-title"><div className="history-detail-heading"><h2>{selectedHistory.name}</h2><PredictionBadge prediction={selectedHistory.prediction} /></div><p>{formatDate(selectedHistory.start, shortDate)}{selectedHistory.end && selectedHistory.end !== selectedHistory.start ? ` – ${formatDate(selectedHistory.end, shortDate)}` : ""}</p></div>
@@ -913,7 +912,7 @@ function App() {
       {notice && <div className="toast" role="status"><Check size={16} />{notice}<button type="button" aria-label="Tutup pesan" onClick={() => setNotice("")}><X size={14} /></button></div>}
       {showCloseCycle && (
         <Modal title="Tutup Siklus?" variant="cycle-settings" onClose={() => { if (!busy) setShowCloseCycle(false); }}>
-          <p>Ringkasan akan disimpan ke riwayat. Sisa stok yang tercatat dalam ekor dan kg akan dibawa sebagai stok awal siklus berikutnya.</p>
+          <p>Ringkasan akan disimpan ke riwayat. Isi stok awal dan total pembelian untuk memulai siklus berikutnya.</p>
           {(!saved.cycle.id || nextDay !== 3 || !todayComplete || closeCycleError) &&
             <p className="order-input-note order-input-error" role="alert">{closeCycleError ||
               (saved.cycle.id ? "Selesaikan pencatatan Hari 3 sebelum menutup siklus." : "Belum ada siklus aktif yang bisa ditutup.")}</p>}
@@ -1017,8 +1016,8 @@ function App() {
             <button className="button button-outline" type="button" disabled={todayComplete} onClick={() => {
               setShowRecordingMenu(false);
               setLossDraft({
-                shrinkage: Number(shrinkageKg.toFixed(3)),
-                mortality: Number(mortalityKg.toFixed(3)),
+                shrinkage: cycleLosses.some((loss) => loss.kind === "shrinkage") ? Number(shrinkageKg.toFixed(3)) : "",
+                mortality: cycleLosses.some((loss) => loss.kind === "mortality") ? Number(mortalityKg.toFixed(3)) : "",
               });
               setShowLossModal(true);
             }}>Susut dan ayam mati <span aria-hidden="true">›</span></button>
@@ -1044,13 +1043,13 @@ function App() {
       {showLossModal && (
         <Modal title="Catat Susut & Mati" variant="cycle-settings"
           onClose={() => { if (!busy) setShowLossModal(false); }}>
-          <form className="cycle-settings-form" onSubmit={saveLoss}>
+          <form className="cycle-settings-form loss-totals-form" onSubmit={saveLoss}>
             <label className="cycle-settings-field"><span>Total susut siklus (kg)</span>
-              <GroupedNumberInput fractionDigits={3} allowZero value={lossDraft.shrinkage}
+              <GroupedNumberInput placeholder="Contoh: 100 kg" fractionDigits={3} allowZero value={lossDraft.shrinkage}
                 onChange={(shrinkage) => setLossDraft((current) => ({ ...current, shrinkage }))} />
             </label>
             <label className="cycle-settings-field"><span>Total ayam mati / tidak layak jual (kg)</span>
-              <GroupedNumberInput fractionDigits={3} allowZero value={lossDraft.mortality}
+              <GroupedNumberInput placeholder="Contoh: 100 kg" fractionDigits={3} allowZero value={lossDraft.mortality}
                 onChange={(mortality) => setLossDraft((current) => ({ ...current, mortality }))} />
             </label>
             <div className="date-editor-actions">

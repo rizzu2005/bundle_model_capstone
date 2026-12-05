@@ -1,17 +1,17 @@
 """PostgreSQL transactions for the APM operational workspace."""
 
 import os
-import re
 from contextlib import contextmanager
 from datetime import datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import psycopg2
+from dotenv import load_dotenv
+from psycopg2.extensions import parse_dsn
 from psycopg2.extras import Json, RealDictCursor
 
-from schemas import Cycle
 
 
 class Conflict(Exception):
@@ -26,12 +26,31 @@ def today():
     return datetime.now(ZoneInfo("Asia/Jakarta")).date()
 
 
+def load_database_environment():
+    load_dotenv(Path(__file__).with_name(".env"), override=False)
+
+
 @contextmanager
-def transaction(write=False):
-    url = os.getenv("DATABASE_URL")
+def transaction(write=False, *, migration=False):
+    url = os.getenv("DATABASE_MIGRATION_URL") if migration else None
+    url = url or os.getenv("DATABASE_URL")
     if not url:
         raise psycopg2.OperationalError("DATABASE_URL is missing")
-    connection = psycopg2.connect(url, connect_timeout=4)
+
+    params = parse_dsn(url)
+    neon = any(host.strip().rstrip(".").lower().endswith(".neon.tech")
+               for host in params.get("host", "").split(","))
+    defaults = {}
+    if "connect_timeout" not in params:
+        defaults["connect_timeout"] = 12 if neon else 4
+    if neon:
+        sslmode = params.get("sslmode")
+        if sslmode is not None and sslmode not in {"require", "verify-ca", "verify-full"}:
+            raise psycopg2.OperationalError("Neon requires SSL.")
+        if sslmode is None:
+            defaults["sslmode"] = "require"
+
+    connection = psycopg2.connect(url, **defaults)
     try:
         connection.set_session(isolation_level="READ COMMITTED" if write else "REPEATABLE READ")
         with connection, connection.cursor(cursor_factory=RealDictCursor) as cursor:
@@ -44,10 +63,8 @@ def transaction(write=False):
 
 
 def migrate():
-    from dotenv import load_dotenv
-
-    load_dotenv()
-    with transaction(write=True) as cursor:
+    load_database_environment()
+    with transaction(write=True, migration=True) as cursor:
         for path in sorted(Path(__file__).with_name("migrations").glob("*.sql")):
             cursor.execute(path.read_text(encoding="utf-8"))
 
@@ -229,38 +246,6 @@ def finish_cycle(cursor, cycle_id):
     cursor.execute("UPDATE cycles SET finished_at=now() WHERE id=%s", (cycle_id,))
 
 
-def rollover_cycle(cursor, cycle_id):
-    cycle = active_cycle(cursor, cycle_id)
-    used_kg, used_birds = used_stock(cursor, cycle_id)
-    remaining_kg = cycle["stock_kg"] - used_kg
-    remaining_birds = cycle["birds"] - int(used_birds)
-    finish_cycle(cursor, cycle_id)
-    if remaining_kg <= 0 or remaining_birds <= 0:
-        return None
-
-    cursor.execute("""
-        SELECT name FROM cycles
-        UNION SELECT sale->>'cycleName' FROM legacy_import
-        CROSS JOIN LATERAL jsonb_array_elements(coalesce(snapshot->'sales', '[]'::jsonb)) AS sale
-    """)
-    used_numbers = set()
-    for row in cursor.fetchall():
-        match = re.fullmatch(r"Siklus\s+(\d+)", (row["name"] or "").strip(), flags=re.IGNORECASE)
-        if match:
-            used_numbers.add(int(match[1]))
-    number = 1
-    while number in used_numbers:
-        number += 1
-
-    remaining_capital = (cycle["capital"] * remaining_kg / cycle["stock_kg"]).quantize(
-        Decimal("0.01"), rounding=ROUND_HALF_UP
-    )
-    return save_cycle(cursor, Cycle(
-        name=f"Siklus {number}", startedAt=today(), totalKg=remaining_kg,
-        totalBirds=remaining_birds, totalCapital=max(remaining_capital, Decimal("0.01")),
-    ))
-
-
 def prediction_inputs(cursor, cycle_id, day):
     cycle = active_cycle(cursor, cycle_id)
     cursor.execute("""
@@ -383,5 +368,12 @@ def prices(cursor):
 
 
 if __name__ == "__main__":
-    migrate()
+    try:
+        migrate()
+    except psycopg2.Error as error:
+        raise SystemExit(
+            f"Migrasi PostgreSQL gagal ({type(error).__name__}, SQLSTATE {error.pgcode or '-'}). "
+            "Periksa DATABASE_MIGRATION_URL atau DATABASE_URL, akses database dan izin migrasi."
+        ) from None
+    print("Migrasi PostgreSQL selesai.")
 

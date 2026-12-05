@@ -8,7 +8,7 @@ from decimal import Decimal
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
-from dotenv import load_dotenv
+from psycopg2 import Error as DatabaseError
 from psycopg2.extras import Json
 
 import operations as db
@@ -110,9 +110,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("backup", type=Path)
     args = parser.parse_args()
-    load_dotenv()
+    db.load_database_environment()
     try:
         cycle_id = import_snapshot(json.loads(args.backup.read_text(encoding="utf-8-sig")))
+    except DatabaseError as error:
+        parser.exit(1, f"Impor gagal ({type(error).__name__}, SQLSTATE {error.pgcode or '-'}). Periksa konfigurasi database.\n")
     except (ValueError, KeyError, ArithmeticError, db.Conflict) as error:
         parser.exit(1, f"Impor dibatalkan: {error}\n")
     print(f"Cadangan disimpan di PostgreSQL. ID siklus aktif: {cycle_id or '-'}.")

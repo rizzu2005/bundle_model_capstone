@@ -2,25 +2,39 @@
 
 APM membantu pemilik atau pengelola usaha ayam mencatat pembelian awal, pesanan, stok, dan hasil siklus tiga hari. Browser React/Vite memakai HTTP Fetch ke Flask. PostgreSQL menyimpan pencatatan operasional. Flask juga menjalankan paket model tim dan membaca CSV historis tim Data Science.
 
-## Menjalankan secara lokal
+## Menjalankan aplikasi untuk anggota tim
 
-Gunakan Python 3.12, Node.js dan PostgreSQL. Buat database khusus aplikasi, salin `.env.example` menjadi `.env`, lalu isi `DATABASE_URL` secara lokal. Jangan sertakan kredensial pada konfigurasi Vite.
+Gunakan branch yang disepakati tim. Branch yang diperiksa saat menyiapkan koneksi Neon adalah `feature/fullstack-apm`. Perubahan Neon ini perlu tersedia pada branch tim sebelum anggota lain mengambilnya.
 
 ```powershell
-python -m venv .venv
+git clone --branch feature/fullstack-apm https://github.com/rizzu2005/bundle_model_capstone.git
+cd bundle_model_capstone
+py -3.12 -m venv .venv
 .venv/Scripts/python -m pip install -r requirements_api.txt
-.venv/Scripts/python operations.py
+npm ci
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+```
+
+Isi `.env` lewat VS Code dengan `DATABASE_URL` untuk role aplikasi pada project Neon `apm-capstone`, branch `development`, dan database `neondb`. Ambil URL lewat jalur privat tim dan pertahankan parameter TLS dari Neon. Jika memakai Neon, anggota tim tidak perlu memasang PostgreSQL lokal atau XAMPP. Pemilihan branch, migrasi oleh maintainer, pembuatan role, pgAdmin, dan backup dijelaskan di [Panduan Neon](docs/IMPLEMENTATION.md#database-bersama-di-neon). Konfigurasi PostgreSQL lokal juga tetap didukung melalui `DATABASE_URL`.
+
+Jalankan API pada terminal pertama lalu jalankan Vite pada terminal kedua.
+
+```powershell
 .venv/Scripts/python api.py
 ```
 
-Di terminal kedua, jalankan `npm ci` lalu `npm run dev`. Vite memproksi `/api` ke `127.0.0.1:8000`. Buka URL lokal yang dicetak Vite. Database kosong menampilkan siklus yang belum diatur. Buat siklus lewat **Kelola Siklus**, isi data pembelian, dan mulai catat pesanan.
+```powershell
+npm.cmd run dev
+```
+
+Buka alamat yang dicetak Vite. Untuk memastikan koneksi dan skema siap, cek bahwa `database` bernilai `ready` di [health check lokal](http://127.0.0.1:8000/api/v1/health). Saat `database` bernilai `unavailable`, cek apakah `.env` sudah diisi, Flask sudah dimulai ulang, dan maintainer sudah menjalankan migrasi.
 
 ## Alur pencatatan
 
 - Pesanan mengurangi stok aktual satu kali. Rekap penjualan dihitung dari pesanan dengan harga per ekor, sedangkan bobot tercatat dalam kilogram. Sisa stok estimasi di dashboard masih memakai asumsi paket model.
 - **Lihat Pesanan Hari Ini** menampilkan pesanan siklus dan hari aktif berdasarkan tanggal Asia/Jakarta. **Input Hari Ini Selesai** mengunci hari dan memungkinkan pencatatan berikutnya. Hari yang ditutup tanpa pesanan dicatat sebagai penjualan nol. Penutupan siklus tersedia setelah hari ketiga.
 - PostgreSQL menyimpan susut aktual berdasarkan berat dan kematian aktual berdasarkan berat serta ekor melalui REST API. Pengurangan stok aktual memakai jumlah yang dicatat.
-- Riwayat tersedia setelah refresh. Riwayat dapat difilter serta diekspor ke CSV.
+- Riwayat tersedia setelah refresh. **Ekspor Excel** mengunduh riwayat sesuai filter, dan ikon unduh pada kolom **Aksi** mengunduh siklus yang dipilih. Integrasi tetap bisa meminta CSV melalui `POST /api/v1/history/export/csv` dengan JSON `{"sale_ids": [...]}` yang berisi ID penjualan dari respons dashboard.
 - Grafik historis memakai `dashboard/dash/data/dataset_harian_bersih.csv` dan `pembelian_bersih.csv`. Filter menampilkan potongan 7, 14 atau 30 hari terakhir dari dataset, serta pekan yang bersesuaian dengan jumlah tersebut.
 
 ## Model

@@ -35,3 +35,10 @@
 - Figma MCP masih menolak akses ke file, sehingga verifikasi alur memakai prototype yang sebelumnya sudah diperiksa di Chrome dan tidak mencakup pembacaan layer terbaru melalui MCP.
 
 Bukti browser dengan data sintetis: [Form saat stok awal belum diatur](screenshots/order-qa/01-stok-awal.png) · [Pesanan tersimpan](screenshots/order-qa/02-pesanan-tersimpan.png) · [Isian bertahan saat database menolak transaksi](screenshots/order-qa/03-gagal-database.png).
+
+## Migrasi Neon
+
+- Branch `feature/fullstack-apm` diperiksa. `.env` lokal terhubung ke `neondb` pada project Neon `apm-capstone`. Pemeriksaan pola kredensial pada file teks terlacak tidak menemukan kandidat credential database aktif.
+- Backup PostgreSQL uji tersimpan privat pada `.venv/apm-backups/apm-local-20261205-193519.dump`. Katalog `pg_restore` memuat delapan entri data tabel. Audit lokal menemukan 7 siklus, 15 pesanan dan 26 prediksi. Empat siklus berlabel QA dan tiga lainnya belum diklasifikasikan. Data operasional tidak dipindahkan.
+- Bootstrap Neon memakai migration 001–004. Pengujian memakai database PostgreSQL 16 terpisah. Daftar harga hasil seed sama persis dengan 9 harga pada database lokal. Dua kali migrasi berhasil. 15 tes Python lulus. Smoke test HTTP membuktikan transaksi 40 ekor/36 kg bernilai Rp1.560.000, retry tidak menggandakan transaksi, susut memperbarui stok, prediksi tersimpan, dan pesanan tetap terbaca setelah Flask dimulai ulang. Build Vite berhasil.
+- Migrasi 001–004 berhasil pada endpoint direct. Endpoint pooled Flask dan direct memakai TLS 1.3 serta melaporkan ID branch yang sama. Delapan tabel dan sembilan harga terverifikasi. Satu siklus sintetis selesai dengan pesanan, stok, susut, prediksi, dan riwayat terverifikasi. Filter riwayat, ekspor CSV, dan refresh lulus setelah restart Flask. Build Vite lulus. Uji dua perangkat belum dijalankan. Lihat [Panduan Neon](IMPLEMENTATION.md#database-bersama-di-neon).

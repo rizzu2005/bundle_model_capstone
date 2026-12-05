@@ -38,3 +38,15 @@ XGBoost menampilkan peringatan serialisasi artefak lama dan berhasil menghasilka
 - Pencatatan susut dan ayam mati aktual tersedia di REST API. Tampilan yang ada menyediakan estimasi susut dan kematian. Form aktual menunggu verifikasi desain dan aturan tim.
 - Deployment publik, PostgreSQL cloud, dan kontrol akses produksi belum diverifikasi. Dokumentasi mencakup perintah build/start dan kandidat free tier. Kelayakan deployment perlu uji RAM dan cold start di hosting pilihan.
 - Express, Axios dan ekuivalensi Joi menunggu konfirmasi mentor. Integrasi Gen AI ditunda sesuai lingkup.
+
+## Status migrasi Neon
+
+Penyebab awal error adalah proses Flask yang dijalankan tanpa `DATABASE_URL`. URL laptop pengembang sebelumnya menunjuk PostgreSQL lokal. Dukungan Neon sudah disiapkan tanpa perubahan endpoint frontend, algoritma model atau desain.
+
+- Konfigurasi: `.env.example`, `.gitignore`, `operations.py`, `api.py`, `import_legacy.py`. Pengujian: `tests/test_database_config.py`, `tests/test_api.py`. Panduan: `README.md`, `docs/IMPLEMENTATION.md`, checklist dan progress log.
+- Status Neon: Flask terhubung ke `neondb` melalui endpoint pooled dengan TLS 1.3. Migrasi 001–004 berhasil melalui endpoint direct. Keduanya melaporkan ID branch yang sama. Nama development mengikuti pilihan saat mengambil URL di Neon Console.
+- Skema yang sudah diverifikasi di Neon: `cycles`, `cycle_days`, `orders`, `stock_losses`, `stock_loss_day_totals`, `price_lists`, `predictions`, `legacy_import` dan view `stock_losses_effective`.
+- Backup lokal telah diverifikasi melalui katalog `pg_restore`. Cadangan tetap privat dan tidak dipindahkan. Kesembilan baris Price List di Neon cocok dengan seed proyek. Transaksi lokal tidak diimpor.
+- Hasil QA lokal: migrasi dua kali, 15 tes Python, build produksi dan HTTP smoke test lulus. Satu pesanan uji tersimpan sebagai 36 kg dengan nilai Rp1.560.000, tetap satu baris setelah retry dan terlihat lagi setelah restart Flask. Percobaan ini memakai database pada satu perangkat.
+- QA Neon: satu siklus sintetis selesai dan masuk riwayat. Tiga pesanan menjual 74 ekor seberat 67,3 kg dengan omzet Rp 2.914.000. PostgreSQL mengonfirmasi tiga penutupan hari, dua catatan susut/kematian, dan tiga prediksi tersimpan. Retry pesanan tidak menggandakan baris. Setelah Flask dimulai ulang, pengujian Vite mengonfirmasi filter riwayat, tiga baris ekspor CSV dengan omzet yang sesuai, dan pembacaan setelah refresh. Build Vite lulus. Uji dua perangkat dan scale-to-zero belum dijalankan.
+- Langkah anggota tim dan pengaturan role dijelaskan pada [README](../README.md) dan [Panduan Neon](IMPLEMENTATION.md#database-bersama-di-neon). Menjalankan aplikasi dengan Neon tidak membutuhkan instalasi PostgreSQL lokal pada laptop tiap anggota.
