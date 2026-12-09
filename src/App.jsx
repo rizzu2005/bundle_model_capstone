@@ -1,5 +1,6 @@
 import apmLogo from "./assets/logo-angga-putra-mandiri-sidebar.png";
 import { createOrderId, requestApi } from "./api";
+import Chatbot from "./Chatbot.jsx";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -26,6 +27,7 @@ import {
   Save,
   Settings2,
   Info,
+  Sparkles,
   TrendingUp,
   Trash2,
   X,
@@ -644,6 +646,7 @@ function App() {
 
   const nav = [
     { key: "dashboard", label: "Dashboard Status", icon: Home },
+    { key: "chatbot", label: "AI Business Advisor", icon: Sparkles },
     { key: "history", label: "Riwayat Prediksi", icon: Clock3 },
   ];
 
@@ -893,6 +896,13 @@ function App() {
               </div>
             </div>
           )}
+
+          <Chatbot
+            hidden={page !== "chatbot"}
+            onOpenMenu={() => setMobileNavOpen(true)}
+            cycleName={saved.cycle.name}
+            cycleDay={nextDay}
+          />
         </div>
       </main>
 

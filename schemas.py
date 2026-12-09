@@ -18,6 +18,54 @@ class Payload(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
+class ChatHistoryMessage(Payload):
+    role: Literal["user", "model"]
+    text: str = Field(min_length=1, max_length=1200)
+
+
+class ChatRequest(Payload):
+    message: str | None = Field(default=None, min_length=1, max_length=2000)
+    conversation_id: UUID | None = None
+    history: list[ChatHistoryMessage] = Field(default_factory=list, max_length=6)
+    messages: list[ChatHistoryMessage] | None = Field(
+        default=None, min_length=1, max_length=8
+    )
+
+    @model_validator(mode="after")
+    def validate_chat_turns(self):
+        if self.messages is not None:
+            if self.message is not None or self.history:
+                raise ValueError("Gunakan satu format pesan dalam satu permintaan.")
+            if self.messages[-1].role != "user":
+                raise ValueError("Pesan terakhir harus berasal dari user.")
+            conversation = self.messages
+        else:
+            if self.message is None:
+                raise ValueError("Pesan wajib diisi.")
+            conversation = self.history
+            if conversation and conversation[-1].role != "model":
+                raise ValueError("Riwayat harus berakhir dengan pesan model.")
+
+        for index, item in enumerate(conversation):
+            expected = "user" if index % 2 == 0 else "model"
+            if item.role != expected:
+                raise ValueError("Percakapan harus bergantian antara user dan model.")
+        return self
+
+    @property
+    def current_message(self) -> str:
+        if self.messages is not None:
+            return self.messages[-1].text
+        assert self.message is not None
+        return self.message
+
+    @property
+    def prior_messages(self) -> list[ChatHistoryMessage]:
+        if self.messages is not None:
+            return self.messages[:-1]
+        return self.history
+
+
 class Cycle(Payload):
     name: str = Field(min_length=1, max_length=100)
     startedAt: date

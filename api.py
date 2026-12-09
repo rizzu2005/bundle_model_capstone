@@ -14,6 +14,7 @@ from werkzeug.exceptions import HTTPException
 
 import model_siklus
 import operations as db
+from chatbot import chatbot_bp
 from data_contract import grouped_data
 from history_export import XLSX_MIMETYPE, csv_report, excel_report, export_rows
 from schemas import Cycle, CycleName, DailyAction, HistoryExport, Loss, LossTotals, Order, Prediction
@@ -90,6 +91,7 @@ def load_analytics():
 db.load_database_environment()
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 16_384
+app.register_blueprint(chatbot_bp)
 
 
 class ModelUnavailable(Exception):

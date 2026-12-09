@@ -6,3 +6,4 @@ python-dotenv>=1,<2
 waitress>=3,<4
 openpyxl>=3.1,<4
 tzdata
+google-genai>=2.34,<3
