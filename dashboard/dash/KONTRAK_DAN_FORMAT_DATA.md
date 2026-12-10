@@ -7,50 +7,55 @@ hanya terisi di 12 dari 211 hari, dan 5 kejadian terbesar (1.021-2.690 kg) menyu
 bukan penurunan bobot. PIC juga bilang stok negatif = ada penjualan yang tidak tercatat, jadi sebagian penyesuaian bisa
 berasal dari pencatatan, bukan susut. Tidak ada label bobot harian per ayam/batch yang bisa dipelajari model.
 
-**Data dummy: bisa, tapi itu mempelajari aturan yang kita tulis sendiri.** Di `dataset_dummy_siklus3hari.csv`, `susut_kg`
-dibangkitkan dari sisa ayam yang belum terjual (susut ~3,4% per malam dari sisa; korelasi `susut_kg` dengan sisa akhir hari 2 = 0,90).
-Model yang "memprediksi" susut dari penjualan hanya menemukan kembali rumus itu. Akurasinya tinggi bukan bukti akurat di dunia nyata.
+Model profit bersumber dari sheet **`Dummy_Siklus`** (`data/dataset_dummy_siklus3hari.csv`).
+Model kehilangan harian bersumber dari **`Dummy_Harian`** (`data/dataset_dummy_harian.csv`), yang
+memiliki target `susut_kg` dan `mati_kg` per tanggal. Fitur pelatihan hanya memakai hari dalam
+minggu, stok awal umur 2/3 hari, dan harga beli. Penjualan hari yang sedang diprediksi tidak
+dipakai sebagai fitur, agar estimasi dapat tersedia saat hari dimulai dan tidak berubah setiap
+pesanan dicatat.
 
-**Saran:** jangan jadikan `susut_kg` target model. Perlakukan susut sebagai parameter asumsi (rentang dari PIC) di dalam simulasi,
-dan prediksi `profit_pct` / `status` dari input yang benar-benar dimasukkan pemilik.
-
-## 2. Parameter susut dari PIC (untuk kalibrasi dummy)
-PIC: 2.000 ekor datang, 1.000 ekor terjual hari 1 -> sisa 1.000 ekor menyusut ~25-50 kg per malam (hari 2 dan hari 3 sama, jarang >50 kg).
-- Per ekor: 0,025-0,050 kg/ekor/malam. Pada 0,91 kg/ekor itu setara 2,7%-5,5% dari bobot sisa.
-- Dummy saat ini: malam hari 2 rata-rata 2,5%, malam hari 3 rata-rata 5,5%. Hari 3 dibuat dua kali hari 2, padahal kata PIC sama.
-- Usulan: kedua malam ~ Uniform(0,025; 0,050) kg/ekor (rata-rata ~4,1%), tanpa kenaikan di hari 3.
-- Perlu dikonfirmasi ke PIC: apakah angka 25-50 kg dihitung per malam dari sisa ekor saat itu, dan apakah 0,91 kg/ekor wajar.
-- Masih asumsi tim (belum ada dasar dari PIC): peluang mati hari 3 (30%), diskon harga (0/1/4%), harga obral sisa (70%).
+Prediksi dibuat pada pergantian hari dari snapshot hari sebelumnya yang sudah ditutup: setelah
+Hari 1 ditutup, dashboard menampilkan estimasi Hari 2; setelah Hari 2 ditutup, dashboard menampilkan
+estimasi Hari 3. Pada satu siklus baru, Hari 2 memprediksi susut dari sisa ayam yang memasuki umur 2;
+kematian Hari 2 nol karena belum ada stok umur 3. Hari 3 memprediksi susut dan kematian dari sisa
+ayam umur 3. Labelnya tetap hasil aturan simulasi, bukan kehilangan aktual, dan tidak membuktikan
+akurasi operasional.
 
 ## 3. Kolom data untuk Gen AI
-Semua dari `dataset_harian_bersih.csv` (data riil, harian) dan `dataset_dummy_siklus3hari.csv` (SIMULASI, per siklus).
-Tanpa identitas pelanggan/supplier. Daftar lengkap ada di `data_dictionary.csv`.
-Isi dari Gen AI: kolom tambahan yang mereka butuhkan -> catat di sini: ______
+Grafik data riil memakai `data/dataset_harian_bersih.csv` (harian) dan `data/pembelian_bersih.csv`.
+Prediksi siklus memakai `data/dataset_dummy_siklus3hari.csv` (SIMULASI, per siklus). Kolom wajib dashboard didefinisikan di
+`config.py: KOLOM_WAJIB`; data tidak memuat identitas pelanggan atau supplier.
 
-## 4. Kontrak fungsi model (Anggota 2 -> dasbor)
-Buat `model_siklus.py` di folder dasbor berisi:
+## 4. Kontrak model simulasi dashboard
+`model_adapter.py` mempertahankan kontrak input formulir dashboard lalu menerjemahkannya ke
+`model_siklus.py`. Model yang dipakai dashboard berada di folder `models/`:
 
 ```python
-def predict_cycle(total_ayam_kg, harga_beli_per_kg, harga_jual_per_kg,
+def predict_cycle(modal_rp, total_ekor, total_kg, harga_jual_per_kg,
                   penjualan_kg, hari_mulai=0) -> dict:
-    # penjualan_kg = [h1, h2, h3]; hari yang belum terjadi = None (minimal h1 terisi)
-    # hari_mulai: 0=Senin ... 6=Minggu
+    # penjualan_kg = [h1, h2, h3]; hari yang belum terjadi = None
     return {
-        "profit_pct": -4.2,            # WAJIB, % dari biaya beli
-        "status": "Rugi",              # WAJIB: "Untung" | "Impas" | "Rugi" (|profit| <= 0,5% = Impas)
-        "hari_terisi": 2,              # WAJIB: jumlah hari yang diisi
-        "profit_rp": -2400000,         # opsional
-        "proba": {"Untung": .2, "Impas": .1, "Rugi": .7},  # opsional
-        "model": "RandomForest v1",    # opsional
+        "profit_pct": -4.2,
+        "status": "Rugi",
+        "hari_terisi": 1,
+        "profit_rp": -2400000,
+        "model": "Linear Regression hari 1",
+        "estimasi_penyusutan": [{
+            "hari": 2, "susut_kg": 42.0, "mati_kg": 0.0,
+        }],
     }
 ```
-Dasbor memanggilnya 1x untuk setelah hari 1, 2x setelah hari 2, 3x setelah hari 3 (data hari berikutnya = None).
-Jika file ini belum ada, dasbor memakai estimator sementara (aturan sederhana, bukan ML) dan menampilkan labelnya.
+
+Model profit memakai Linear Regression (hari 1), Random Forest (hari 2), dan Linear Regression
+(hari 3) dari paket seleksi terbaru. Model susut dan mati menggunakan Random Forest dari
+`Dummy_Harian`, disimpan sebagai `models/loss_harian.joblib`. Ekspor ulang sheet dengan
+`python export_dummy_harian.py <path-ke-workbook>`, lalu jalankan `python train_models.py` dari
+folder `dashboard/dash`; model profit terpilih tidak ditimpa.
 
 ## 5. Menjalankan dasbor
 ```
 pip install -r requirements.txt
 streamlit run app.py
 ```
-Upload file harus memuat kolom yang sama dengan `dataset_harian_bersih.csv` (kolom wajib ada di `config.py: KOLOM_WAJIB`).
-Dasbor menolak file bila kolom hilang, tanggal ganda/tidak valid, atau ada nilai negatif/kosong pada kg/rupiah.
+Upload file harus memuat kolom wajib sesuai `config.py: KOLOM_WAJIB`. Dashboard menolak file bila kolom hilang,
+tanggal ganda/tidak valid, atau ada nilai negatif/kosong pada kg/rupiah.

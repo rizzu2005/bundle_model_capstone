@@ -26,6 +26,11 @@ class ApiTest(unittest.TestCase):
         self.assertTrue(result.json["daily"])
 
     def test_prediction_preserves_legacy_contract(self):
+        selected_models = {
+            1: "Linear Regression (terpisah) hari 1",
+            2: "Random Forest (terpisah) hari 2",
+            3: "Linear Regression (terpisah) hari 3",
+        }
         for day in range(1, 4):
             result = self.client.post("/api/predict", json={
                 "total_ayam_kg": 1800,
@@ -36,6 +41,12 @@ class ApiTest(unittest.TestCase):
             })
             self.assertEqual(result.status_code, 200)
             self.assertEqual(result.json["hari_terisi"], day)
+            self.assertEqual(result.json["model"], selected_models[day])
+            self.assertAlmostEqual(
+                result.json["profit_rp"],
+                result.json["profit_pct"] / 100 * 1800 * 35000,
+            )
+            self.assertIn("rentang_pct", result.json)
 
 
 @unittest.skipUnless(os.getenv("APM_TEST_DATABASE_URL"), "Atur APM_TEST_DATABASE_URL untuk uji PostgreSQL.")
@@ -130,6 +141,7 @@ class OperationalTest(unittest.TestCase):
         self.assertEqual(len(dashboard["sales"]), 3)
         self.assertEqual(len(dashboard["predictions"]), 3)
         self.assertNotIn("modelInputs", dashboard["predictions"][0])
+        self.assertTrue(all(item["inputDayCompleted"] for item in dashboard["predictions"]))
 
     def test_database_failure_is_json(self):
         with patch.dict(os.environ, {"DATABASE_URL": ""}):

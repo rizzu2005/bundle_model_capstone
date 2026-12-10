@@ -1,5 +1,4 @@
 import csv
-import json
 import logging
 import os
 from collections import defaultdict
@@ -83,7 +82,7 @@ def load_analytics():
             for week, values in sorted(weekly.items())[-12:]
         ],
         "prices": prices[:20],
-        "kg_per_ekor": json.loads((DATA_DIR.parent.parent.parent / "parameter_data.json").read_text(encoding="utf-8"))["kg_per_ekor"],
+        "kg_per_ekor": model_siklus.KG_PER_EKOR,
         "source": "dashboard/dash/data",
     }
 
@@ -161,11 +160,7 @@ def unexpected_error(_error):
 
 def predict(inputs):
     try:
-        result = model_siklus.predict_cycle(**inputs)
-        result["estimasi_penyusutan"] = model_siklus.estimasi_penyusutan(
-            inputs["total_ayam_kg"], inputs["penjualan_kg"]
-        )
-        return result
+        return model_siklus.predict_cycle(**inputs)
     except Exception as error:
         LOGGER.exception("Model gagal memproses prediksi.")
         raise ModelUnavailable from error
@@ -174,7 +169,7 @@ def predict(inputs):
 @app.get("/api/health")
 @app.get("/api/v1/health")
 def health():
-    model_files = all(Path(__file__).with_name(f"model_hari{day}.joblib").is_file() for day in range(1, 4))
+    model_files = model_siklus.model_ready()
     try:
         with db.transaction() as cursor:
             cursor.execute("SELECT 1 FROM cycles LIMIT 1")

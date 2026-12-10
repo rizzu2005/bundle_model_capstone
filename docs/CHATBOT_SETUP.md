@@ -61,9 +61,10 @@ error display.
 
 The backend builds the same `actual`, `business`, and `predictions` contract
 as `GET /api/v1/data`, then selects and summarizes only categories indicated
-by the user's question. Questions with no recognized data topic do not trigger
-a database query. The default scope is the active cycle; history is selected
-only when requested, and the endpoint's contract excludes archived cycles.
+by the user's question. It can also read the project CSV datasets selectively;
+questions that name a dataset can be answered without requiring PostgreSQL.
+The default database scope is the active cycle; history is selected only when
+requested, and the endpoint's contract excludes archived cycles.
 
 - **Actual:** current stock, sales, orders, and effective stock losses.
   Totals and averages are computed in Python. Order/customer identifiers and
@@ -72,6 +73,12 @@ only when requested, and the endpoint's contract excludes archived cycles.
 - **Predictions:** the latest stored predictions with PostgreSQL model-input
   provenance. Imported predictions without that provenance are not presented
   as verified model results.
+- **Project datasets:** `dataset_harian_bersih.csv` and `pembelian_bersih.csv`
+  provide historical operational summaries; `dataset_dummy_siklus3hari.csv`
+  and `dataset_dummy_harian.csv` provide simulation summaries. Dataset-specific
+  questions may also retrieve a matching date or `SIM` cycle ID. The chatbot
+  includes bounded summaries rather than dumping whole files, and labels
+  simulation results separately from historical operational data.
 - **Unavailable values:** `actual.operating_expenses` is `null` in the
   contract. It is reported as unavailable, never as zero. Missing legacy
   revenue is also marked incomplete rather than treated as zero.
@@ -87,8 +94,12 @@ at 6,000 characters and the service limits generated output to 512 tokens.
 Questions can be phrased freely; examples do not limit supported wording.
 Follow-up data selection can use the most recent prior user question, while
 conversation history and text values from the data are treated as untrusted
-content. Ambiguous follow-ups ask for clarification. General questions are sent
-without querying operational data.
+content. Ambiguous follow-ups ask for clarification. General advice about APM's
+chicken business, sales, marketing, pricing, customers, stock, and operations may
+use general knowledge without querying the dataset; it must not be presented as
+an APM-specific fact. Relevant CSV summaries are included for dataset/business
+questions when available. Unrelated topics are declined and redirected to APM's
+business. Greetings may be answered briefly and redirected to the same scope.
 
 The backend blocks direct requests to disclose credentials or internal
 instructions, rejects credential-shaped input, and filters credential-shaped

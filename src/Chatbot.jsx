@@ -217,7 +217,7 @@ export default function Chatbot({ hidden, onOpenMenu, cycleName, cycleDay }) {
           <header className="apm-chatbot-page__conversation-header">
             <div className="apm-chatbot-page__notice">
               <Info size={15} aria-hidden="true" />
-              <span>Jawaban bergantung pada data yang tersedia. Prediksi bukan data aktual.</span>
+              <span>Saran umum tetap seputar usaha APM. Prediksi bukan data aktual.</span>
             </div>
             <button
               type="button"

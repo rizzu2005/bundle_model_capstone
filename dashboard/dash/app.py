@@ -163,8 +163,8 @@ else:
     st.title("Simulasi Siklus 3 Hari")
     st.error("**SIMULASI** - hasil di halaman ini adalah estimasi, bukan data aktual UMKM dan belum dijamin akurat.", icon="🧪")
     if not M.MODEL_TERSEDIA:
-        st.info("Model Anggota 2 belum terpasang. Memakai **estimator sementara** (aturan sederhana, bukan ML). "
-                "Letakkan `model_siklus.py` berisi `predict_cycle` di folder aplikasi untuk memakai model.")
+        st.error("Model dari sheet Dummy_Siklus belum tersedia. Jalankan `python train_models.py` di folder dashboard/dash.")
+        st.stop()
 
     d, _, _ = U.validasi_harian(baca_default())
     pb = baca_pembelian()
@@ -222,6 +222,13 @@ else:
         if "proba" in o:
             st.caption("Peluang: " + ", ".join(f"{k} {v:.0%}" for k, v in o["proba"].items()))
         st.caption(f"Sumber estimasi: {o['model']}")
+        if o.get("estimasi_penyusutan"):
+            estimates = " · ".join(
+                f"Hari {loss['hari']}: susut {U.angka(loss['susut_kg'], 2)} kg, "
+                f"mati {U.angka(loss['mati_kg'], 2)} kg"
+                for loss in o["estimasi_penyusutan"]
+            )
+            st.caption(f"Estimasi harian dari Dummy_Harian: {estimates}. Bukan catatan aktual.")
 
         if len(hasil) > 1:
             st.subheader("Perubahan estimasi tiap hari")

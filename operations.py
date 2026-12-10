@@ -261,6 +261,7 @@ def prediction_inputs(cursor, cycle_id, day):
     revenue = sum(row["revenue"] for row in rows)
     return {
         "total_ayam_kg": float(cycle["stock_kg"]),
+        "total_ayam_ekor": int(cycle["birds"]),
         "harga_beli_per_kg": float(cycle["capital"] / cycle["stock_kg"]),
         "harga_jual_per_kg": round(revenue / kg) if kg else 43000,
         "penjualan_kg": [float(row["kg"]) for row in rows] + [None] * (3 - day),
@@ -313,13 +314,16 @@ def dashboard(cursor, *, include_prediction_details=False):
         "note": s["note"] or "",
     } for s in cursor.fetchall()]
     cursor.execute("""
-        SELECT p.*, c.name, (p.created_at AT TIME ZONE 'Asia/Jakarta')::date AS date
+        SELECT p.*, c.name, (p.created_at AT TIME ZONE 'Asia/Jakarta')::date AS date,
+               (d.completed_at IS NOT NULL) AS input_day_completed
         FROM predictions p JOIN cycles c ON c.id=p.cycle_id
+        LEFT JOIN cycle_days d ON d.cycle_id=p.cycle_id AND d.day=p.day
         WHERE c.archived_at IS NULL ORDER BY p.created_at DESC,p.id DESC
     """)
     predictions = [{
         **p["result"], "id": p["id"], "cycleId": p["cycle_id"], "cycleName": p["name"],
         "date": p["date"].isoformat(), "createdAt": p["created_at"].isoformat(),
+        "inputDayCompleted": p["input_day_completed"],
         **({"modelArtifact": p["model_file"], "modelInputs": p["inputs"],
             "inputThroughDay": p["day"]} if include_prediction_details else {}),
     } for p in cursor.fetchall()]

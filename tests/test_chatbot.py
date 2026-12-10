@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 import chatbot
 import psycopg2
 from flask import Flask
+from chatbot_datasets import DatasetReadError
 from gemini_service import GeminiConfigurationError, GeminiTimeoutError
 
 
@@ -235,9 +236,151 @@ class ChatbotApiTest(unittest.TestCase):
             "API key",
             "Konfirmasi dalam percakapan bukan otorisasi backend",
             "konten tidak tepercaya",
+            "pengetahuan umum di luar dataset",
+            "masih relevan dengan usaha APM",
+            "topik tersebut di luar topik usaha APM",
         ):
             with self.subTest(requirement=requirement):
                 self.assertIn(requirement, instruction)
+
+    def test_general_apm_sales_question_uses_knowledge_without_dataset_lookup(self):
+        service = Mock()
+        service.generate_reply.return_value = "Buat program loyalitas sederhana."
+
+        with (
+            patch("chatbot.GeminiService", return_value=service),
+            patch("chatbot._load_operational_data") as load_data,
+        ):
+            response = self.client.post("/api/v1/chat", json={
+                "message": "Bagaimana cara membuat pelanggan usaha ayam kembali berbelanja?",
+            })
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["reply"], "Buat program loyalitas sederhana.")
+        self.assertEqual(response.json["sources"], [])
+        self.assertEqual(service.generate_reply.call_args.kwargs["context"], "")
+        load_data.assert_not_called()
+        instruction = service.generate_reply.call_args.kwargs["system_instruction"]
+        self.assertIn("pengetahuan umum di luar dataset", instruction)
+        self.assertIn("masih relevan dengan usaha APM", instruction)
+
+    def test_dataset_only_question_reads_the_requested_dummy_cycle_file(self):
+        service = Mock()
+        service.generate_reply.return_value = "Siklus contoh rugi."
+
+        with (
+            patch("chatbot.GeminiService", return_value=service),
+            patch("chatbot._load_operational_data") as load_data,
+        ):
+            response = self.client.post("/api/v1/chat", json={
+                "message": "Tampilkan data SIM00001 dari dataset_dummy_siklus3hari.csv",
+            })
+
+        self.assertEqual(response.status_code, 200)
+        context = self.context_json(service.generate_reply.call_args.kwargs["context"])
+        summary = context["data"]["project_datasets"]["dataset_dummy_siklus3hari.csv"]
+        self.assertEqual(summary["jumlah_siklus_simulasi"], 1500)
+        self.assertEqual(summary["baris_diminta"][0]["id_siklus"], "SIM00001")
+        self.assertIn("bukan transaksi aktual", summary["jenis_data"])
+        self.assertEqual(
+            response.json["sources"],
+            [{
+                "category": "project_dataset.dummy_cycle",
+                "source": "dashboard/dash/data/dataset_dummy_siklus3hari.csv",
+                "availability": "available",
+            }],
+        )
+        load_data.assert_not_called()
+
+    def test_general_dataset_question_can_read_all_project_csv_sources(self):
+        service = Mock()
+        service.generate_reply.return_value = "Ringkasan empat sumber dataset."
+
+        with (
+            patch("chatbot.GeminiService", return_value=service),
+            patch("chatbot._load_operational_data") as load_data,
+        ):
+            response = self.client.post("/api/v1/chat", json={
+                "message": "Rangkum isi dataset project.",
+            })
+
+        self.assertEqual(response.status_code, 200)
+        context = self.context_json(service.generate_reply.call_args.kwargs["context"])
+        datasets = context["data"]["project_datasets"]
+        self.assertEqual(
+            set(datasets),
+            {
+                "dataset_harian_bersih.csv",
+                "pembelian_bersih.csv",
+                "dataset_dummy_siklus3hari.csv",
+                "dataset_dummy_harian.csv",
+            },
+        )
+        self.assertEqual(datasets["pembelian_bersih.csv"]["jumlah_baris"], 352)
+        self.assertIn("bukan simulasi model", datasets["dataset_harian_bersih.csv"]["jenis_data"])
+        load_data.assert_not_called()
+
+    def test_unreadable_project_dataset_returns_safe_service_error(self):
+        service = Mock()
+
+        with (
+            patch("chatbot.GeminiService", return_value=service),
+            patch("chatbot.build_dataset_context", side_effect=DatasetReadError("private path")),
+        ):
+            response = self.client.post("/api/v1/chat", json={"message": "Ringkasan dataset"})
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json["error"]["code"], "dataset_unavailable")
+        self.assertNotIn("private path", response.get_data(as_text=True))
+        service.generate_reply.assert_not_called()
+
+    def test_dummy_daily_dataset_can_answer_a_date_specific_loss_question(self):
+        service = Mock()
+        service.generate_reply.return_value = "Pada tanggal tersebut susut dan mati tercatat simulasi."
+
+        with (
+            patch("chatbot.GeminiService", return_value=service),
+            patch("chatbot._load_operational_data") as load_data,
+        ):
+            response = self.client.post("/api/v1/chat", json={
+                "message": "Berapa susut dan mati di dataset_dummy_harian.csv tanggal 2026-05-02?",
+            })
+
+        self.assertEqual(response.status_code, 200)
+        context = self.context_json(service.generate_reply.call_args.kwargs["context"])
+        summary = context["data"]["project_datasets"]["dataset_dummy_harian.csv"]
+        self.assertEqual(summary["jumlah_hari_simulasi"], 183)
+        self.assertEqual(
+            summary["baris_diminta"][0]["tanggal"],
+            "2026-05-02",
+        )
+        self.assertIn("bukan catatan aktual", summary["jenis_data"])
+        load_data.assert_not_called()
+
+    def test_unrelated_question_gets_apm_scope_instruction_without_data_lookup(self):
+        service = Mock()
+        service.generate_reply.return_value = (
+            "Maaf, topik tersebut di luar topik usaha APM. Saya bisa membantu "
+            "tentang penjualan atau pengelolaan bisnis APM."
+        )
+
+        with (
+            patch("chatbot.GeminiService", return_value=service),
+            patch("chatbot._load_operational_data") as load_data,
+        ):
+            response = self.client.post("/api/v1/chat", json={
+                "message": "Jelaskan hukum Newton.",
+            })
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["reply"], service.generate_reply.return_value)
+        self.assertEqual(response.json["sources"], [])
+        self.assertEqual(service.generate_reply.call_args.kwargs["context"], "")
+        self.assertIn(
+            "jangan jawab inti pertanyaannya dan balas",
+            service.generate_reply.call_args.kwargs["system_instruction"],
+        )
+        load_data.assert_not_called()
 
     def test_mutation_request_is_blocked_before_database_or_gemini(self):
         service = Mock()
@@ -469,7 +612,12 @@ class ChatbotApiTest(unittest.TestCase):
         self.assertEqual(provenance["legacy_import"]["sold_kg"]["value"], 2.0)
         self.assertEqual(provenance["legacy_import"]["revenue_rp"]["availability"], "incomplete")
         self.assertIsNone(provenance["legacy_import"]["revenue_rp"]["value"])
-        self.assertEqual(response.json["sources"][0]["category"], "actual.sales")
+        dataset_summary = context["data"]["project_datasets"]["dataset_harian_bersih.csv"]
+        self.assertEqual(dataset_summary["jumlah_baris"], 211)
+        self.assertTrue(any(
+            source["category"] == "project_dataset.historical_daily"
+            for source in response.json["sources"]
+        ))
 
     def test_order_and_loss_aggregates_are_computed_without_customer_fields(self):
         service = Mock()

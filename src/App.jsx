@@ -63,6 +63,29 @@ function dashboardState(data) {
   };
 }
 
+function mostCompletePrediction(predictions, matches) {
+  return predictions.filter(matches).reduce((best, item) => (
+    !best
+    || Number(item.hari_terisi || 0) > Number(best.hari_terisi || 0)
+    || (Number(item.hari_terisi || 0) === Number(best.hari_terisi || 0)
+      && Date.parse(item.createdAt || "") > Date.parse(best.createdAt || ""))
+      ? item
+      : best
+  ), null);
+}
+
+function completedLossEstimateForDay(predictions, cycleId, day) {
+  if (!cycleId || day <= 1) return null;
+  for (const item of predictions) {
+    if (item.cycleId !== cycleId || !item.inputDayCompleted) continue;
+    const match = item.estimasi_penyusutan?.find((estimate) => (
+      estimate.hari === day && estimate.sumber_data === "Dummy_Harian"
+    ));
+    if (match) return match;
+  }
+  return null;
+}
+
 function formatRupiah(value, short = false) {
   const amount = Math.round(Number(value) || 0);
   if (short && Math.abs(amount) >= 1_000_000) {
@@ -79,6 +102,18 @@ function formatKg(value, digits = 1) {
     minimumFractionDigits: 0,
     maximumFractionDigits: digits,
   })} kg`;
+}
+
+function formatProfitPct(value, { signed = false } = {}) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return "—";
+  const rounded = Math.round(num * 100) / 100;
+  const normalized = Object.is(rounded, -0) ? 0 : rounded;
+  const prefix = signed && normalized > 0 ? "+" : "";
+  return `${prefix}${normalized.toLocaleString("id-ID", {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  })}%`;
 }
 
 function formatWeight(value) {
@@ -221,11 +256,33 @@ function App() {
     setStorageLoading(true);
     try {
       const [data, { prices }] = await Promise.all([requestApi("/dashboard"), requestApi("/prices")]);
-      setSaved(dashboardState(data));
+      let dashboard = data;
+      if (data.cycle?.id && data.currentDay >= 2 && data.currentDay <= 3) {
+        for (let targetDay = 2; targetDay <= data.currentDay; targetDay += 1) {
+          const previousDay = targetDay - 1;
+          const previousDayClosed = dashboard.completedDays?.includes(`${dashboard.cycle.name}:day:${previousDay}`);
+          const hasTargetLossEstimate = Boolean(completedLossEstimateForDay(dashboard.predictions || [], data.cycle.id, targetDay));
+          if (previousDayClosed && !hasTargetLossEstimate) {
+            try {
+              dashboard = await requestApi(`/cycles/${data.cycle.id}/predictions`, {
+                method: "POST",
+                body: { day: previousDay },
+              });
+            } catch (error) {
+              setModelError(`Estimasi susut/mati belum dapat dimuat: ${error.message}`);
+              break;
+            }
+          }
+        }
+      }
+      const nextState = dashboardState(dashboard);
+      setSaved(nextState);
       setPriceList(prices);
       setStorageError("");
+      return nextState;
     } catch (error) {
       setStorageError(error.message);
+      return null;
     } finally {
       setStorageLoading(false);
     }
@@ -240,12 +297,30 @@ function App() {
 
   const cycleSales = saved.sales.filter((sale) => saved.cycle.id != null && sale.cycleId === saved.cycle.id);
   const saleKg = cycleSales.reduce((sum, sale) => sum + Number(sale.kg), 0);
-  const prediction = saved.predictions.find((item) => saved.cycle.id != null && item.cycleId === saved.cycle.id) || null;
+  const prediction = mostCompletePrediction(saved.predictions, (item) => (
+    saved.cycle.id != null && item.cycleId === saved.cycle.id
+  ));
+  const day2LossEstimate = saved.currentDay >= 2
+    ? completedLossEstimateForDay(saved.predictions, saved.cycle.id, 2)
+    : null;
+  const day3LossEstimate = saved.currentDay >= 3
+    ? completedLossEstimateForDay(saved.predictions, saved.cycle.id, 3)
+    : null;
+  const activeLossEstimates = [day2LossEstimate, day3LossEstimate].filter(Boolean);
+  const lossEstimate = day3LossEstimate ?? day2LossEstimate;
   const cycleLosses = saved.losses.filter((loss) => loss.cycleId === saved.cycle.id);
   const shrinkageKg = cycleLosses.filter((loss) => loss.kind === "shrinkage").reduce((sum, loss) => sum + loss.kg, 0);
   const mortalityKg = cycleLosses.filter((loss) => loss.kind === "mortality").reduce((sum, loss) => sum + loss.kg, 0);
   const deadBirds = cycleLosses.reduce((sum, loss) => sum + loss.birds, 0);
   const actualLossKg = shrinkageKg + mortalityKg;
+  const estimatedShrinkageKg = activeLossEstimates.reduce((sum, item) => sum + Number(item.susut_kg || 0), 0);
+  const estimatedMortalityKg = activeLossEstimates.reduce((sum, item) => sum + Number(item.mati_kg || 0), 0);
+  const displayedShrinkageKg = shrinkageKg > 0 ? shrinkageKg : estimatedShrinkageKg;
+  const displayedMortalityKg = mortalityKg > 0 ? mortalityKg : estimatedMortalityKg;
+  const displayedLossKg = displayedShrinkageKg + displayedMortalityKg;
+  const lossEstimateDaysLabel = activeLossEstimates.length > 1
+    ? `Hari ${activeLossEstimates[0].hari}–${activeLossEstimates.at(-1).hari}`
+    : lossEstimate ? `Hari ${lossEstimate.hari}` : "";
   const remainingKg = Math.max(Number(saved.cycle.totalKg || 0) - saleKg - actualLossKg, 0);
   const stockPct = saved.cycle.totalKg ? Math.min((saleKg / saved.cycle.totalKg) * 100, 100) : 0;
   const stockPctLabel = stockPct > 0 && stockPct < 0.01
@@ -289,14 +364,24 @@ function App() {
     const sales = saved.sales.filter(matches).sort((a, b) => a.day - b.day);
     const orders = cycle.id ? saved.orders.filter(matches) : [];
     const losses = cycle.id ? saved.losses.filter(matches) : [];
+    const maxEstimateDay = cycle.id === saved.cycle.id ? saved.currentDay : 3;
+    const historyEstimates = cycle.id && maxEstimateDay >= 2
+      ? [2, 3]
+        .filter((day) => day <= maxEstimateDay)
+        .map((day) => completedLossEstimateForDay(saved.predictions, cycle.id, day))
+        .filter(Boolean)
+      : [];
+    const actualLoss = losses.reduce((sum, loss) => sum + loss.kg, 0);
+    const estimatedLoss = historyEstimates.reduce((sum, item) => sum + Number(item.susut_kg || 0) + Number(item.mati_kg || 0), 0);
     return {
       ...cycle, key: cycle.id ?? cycle.name, sales, orders, losses,
       start: cycle.startedAt ?? sales[0]?.date,
       end: sales.at(-1)?.date,
-      prediction: saved.predictions.find(matches),
+      prediction: mostCompletePrediction(saved.predictions, matches),
       soldKg: sales.reduce((sum, sale) => sum + sale.kg, 0),
       revenue: sales.reduce((sum, sale) => sum + (sale.revenue ?? 0), 0),
-      lossKg: losses.reduce((sum, loss) => sum + loss.kg, 0),
+      lossKg: actualLoss > 0 ? actualLoss : estimatedLoss,
+      hasEstimatedLoss: actualLoss === 0 && historyEstimates.length > 0,
     };
   }).filter((cycle) => {
     const query = historySearch.trim().toLowerCase();
@@ -422,7 +507,6 @@ function App() {
       } finally {
         setOrderSaving(false);
       }
-      await refreshPrediction(cycleId, nextDay);
     });
   }
 
@@ -472,9 +556,14 @@ function App() {
       setPendingStartDate(null);
       setOrderError("");
       setNotice(cycleId ? "Informasi siklus berhasil diperbarui." : "Siklus baru berhasil dibuat.");
-      await loadDashboard();
-      if (cycleId && cycleSales.length) {
-        await refreshPrediction(cycleId, Math.max(...cycleSales.map((sale) => sale.day)));
+      const updatedDashboard = await loadDashboard();
+      if (cycleId && updatedDashboard?.cycle?.id) {
+        const completedDays = [1, 2, 3].filter((day) => (
+          updatedDashboard.completedDays?.includes(`${updatedDashboard.cycle.name}:day:${day}`)
+        ));
+        for (const day of completedDays) {
+          await refreshPrediction(cycleId, day);
+        }
       }
     });
   }
@@ -555,8 +644,11 @@ function App() {
       }));
       closeDateEditor();
       setNotice("Tanggal pencatatan berhasil diperbarui.");
-      if (cycleSales.length) {
-        await refreshPrediction(cycle.id, Math.max(...cycleSales.map((sale) => sale.day)));
+      const completedDays = [1, 2, 3].filter((day) => (
+        saved.completedDays.includes(`${cycle.name}:day:${day}`)
+      ));
+      for (const day of completedDays) {
+        await refreshPrediction(cycle.id, day);
       }
     });
   }
@@ -719,8 +811,10 @@ function App() {
               <section className="status-summary-grid" aria-label="Ringkasan status">
                 <StatusCard icon={ShoppingCart} label="PENJUALAN HARI INI" value={formatRupiah(todayRevenue)} detail={`${todayBirdCount.toLocaleString("id-ID")} ekor • ${formatKg(todaySaleKg)} • ${todayOrders.length} pesanan`} />
                 <StatusCard icon={TrendingUp} label="ESTIMASI HASIL SIKLUS" tone="estimate"
-                  badge={prediction?.status} value={prediction ? `${prediction.profit_pct}%` : "—"}
-                  detail={prediction ? "Estimasi model • bukan laba aktual" : modelOnline === false ? "Model belum tersedia" : "Belum ada prediksi"} />
+                  badge={prediction?.status} value={prediction ? formatProfitPct(prediction.profit_pct) : "—"}
+                  detail={prediction
+                    ? `${formatRupiah(prediction.profit_rp)} • ${prediction.model} • bukan laba aktual`
+                    : modelOnline === false ? "Model belum tersedia" : "Belum ada prediksi"} />
                 <StatusCard icon={Package} label="SISA AYAM" value={`${remainingBirds.toLocaleString("id-ID")} ekor`} detail={`≈ ${formatKg(remainingKg, 3)} • dari ${Number(saved.cycle.totalBirds || 0).toLocaleString("id-ID")} ekor awal`} />
               </section>
 
@@ -737,13 +831,15 @@ function App() {
                       <div className="stock-stats">
                         <StockStat icon={Egg} title="Ayam terjual" value={formatKg(saleKg)} />
                         <StockStat icon={Layers3} title="Sisa ayam" value={`${remainingBirds.toLocaleString("id-ID")} ekor`} />
-                        <StockStat icon={AlertTriangle} title="Susut & mati" value={formatKg(actualLossKg)} />
+                        <StockStat icon={AlertTriangle}
+                          title={lossEstimateDaysLabel && actualLossKg === 0 ? `Susut & mati · estimasi ${lossEstimateDaysLabel}` : "Susut & mati"}
+                          value={formatKg(displayedLossKg)} />
                       </div>
                     </div>
                   </div>
                 </div>
-                {prediction?.peringatan?.length > 0 && (
-                  <div className="model-warning"><AlertTriangle size={16} /><div><strong>Prediksi di luar rentang data latih</strong><span>{prediction.peringatan.join(" ")}</span></div></div>
+                {prediction?.peringatan_risiko_rugi && (
+                  <div className="model-warning"><AlertTriangle size={16} /><div><strong>Ada risiko siklus merugi</strong><span>Estimasi model berada di bawah ambang peringatan Hari {prediction.hari_terisi}.</span></div></div>
                 )}
               </section>
 
@@ -795,8 +891,10 @@ function App() {
                 <div className="overall-layout">
                   <div className="overall-grid">
                     <StatusCard icon={ShoppingCart} label="Total Ayam Terjual" value={`${soldBirdCount.toLocaleString("id-ID")} ekor`} detail={formatKg(saleKg)} />
-                    <StatusCard icon={ArrowDown} label="Susut Ayam" value={formatKg(shrinkageKg)} detail={shrinkageKg ? "Tercatat" : "Belum dicatat"} />
-                    <StatusCard icon={X} label="Ayam Mati / Tidak Layak Jual" value={formatKg(mortalityKg)} detail={mortalityKg ? deadBirds ? `${deadBirds} ekor tercatat` : "Berat tercatat" : "Belum dicatat"} />
+                    <StatusCard icon={ArrowDown} label="Susut Ayam" value={formatKg(displayedShrinkageKg)}
+                      detail={shrinkageKg > 0 ? "Tercatat" : activeLossEstimates.length ? `Estimasi ${lossEstimateDaysLabel} (Dummy_Harian)` : "Belum dicatat"} />
+                    <StatusCard icon={X} label="Ayam Mati / Tidak Layak Jual" value={formatKg(displayedMortalityKg)}
+                      detail={mortalityKg > 0 ? deadBirds ? `${deadBirds} ekor tercatat` : "Berat tercatat" : day3LossEstimate ? "Estimasi Hari 3 (Dummy_Harian)" : day2LossEstimate ? "Estimasi Hari 2 (Dummy_Harian)" : "Belum dicatat"} />
                     <StatusCard icon={Banknote} label="Total Pendapatan Penjualan" value={formatRupiah(totalRevenue)} />
                     <StatusCard icon={ClipboardList} label="Total Modal Pembelian Ayam" value={formatRupiah(totalPurchaseCost)} />
                   </div>
@@ -805,7 +903,9 @@ function App() {
                     <small>(Model ML)</small>
                     <strong><BarChart3 size={16} /> Status: {prediction?.status ?? "—"}</strong>
                     <p>Estimasi Profit: {prediction ? formatRupiah(prediction.profit_rp) : "—"}</p>
-                    <small>{prediction ? "Estimasi model berbasis data simulasi." : "Akan dihitung setelah ada data penjualan."}</small>
+                    <small>{prediction
+                      ? `${formatProfitPct(prediction.profit_pct, { signed: true })} • ${prediction.model}`
+                      : "Akan dihitung setelah penjualan hari pertama dicatat."}</small>
                   </div>
                 </div>
                 <div className="recording-actions">
@@ -852,7 +952,7 @@ function App() {
                       <td><strong>{cycle.name}</strong></td>
                       <td>{formatDate(cycle.start, shortDate)}{cycle.end && cycle.end !== cycle.start ? ` – ${formatDate(cycle.end, shortDate)}` : ""}</td>
                       <td>{cycle.id ? cycle.orders.length : "—"}</td><td>{formatKg(cycle.soldKg)}</td><td>{formatRupiah(cycle.revenue)}</td>
-                      <td>{cycle.prediction ? `${cycle.prediction.profit_pct > 0 ? "+" : ""}${cycle.prediction.profit_pct}%` : "—"}</td>
+                      <td>{cycle.prediction ? formatProfitPct(cycle.prediction.profit_pct, { signed: true }) : "—"}</td>
                       <td><PredictionBadge prediction={cycle.prediction} /></td>
                       <td><div className="history-row-actions">
                         <IconButton label={`Lihat detail ${cycle.name}`} title="Lihat Detail"
@@ -881,7 +981,7 @@ function App() {
                     <StatusCard icon={ShoppingCart} label="Total Pesanan" value={selectedHistory.id ? `${selectedHistory.orders.length} pesanan` : "—"} />
                     <StatusCard icon={Banknote} label="Modal Pembelian" value={selectedHistory.totalCapital == null ? "—" : formatRupiah(selectedHistory.totalCapital)} />
                     <StatusCard icon={Package} label="Total Terjual" value={formatKg(selectedHistory.soldKg)} />
-                    <StatusCard icon={AlertTriangle} label="Susut / Ayam Mati" value={selectedHistory.id ? formatKg(selectedHistory.lossKg) : "—"} />
+                    <StatusCard icon={AlertTriangle} label="Susut / Ayam Mati" value={selectedHistory.id ? formatKg(selectedHistory.lossKg) : "—"} detail={selectedHistory.hasEstimatedLoss ? "Estimasi Dummy_Harian" : undefined} />
                     <StatusCard icon={Banknote} label="Total Pendapatan" value={formatRupiah(selectedHistory.revenue)} />
                     <StatusCard icon={Layers3} label="Sisa Stok" value={selectedHistory.totalKg == null ? "—" : formatKg(Math.max(0, selectedHistory.totalKg - selectedHistory.soldKg - selectedHistory.lossKg))} />
                   </div>}
@@ -889,7 +989,7 @@ function App() {
                   {historyTab === "Pencatatan Stok" && <div className="today-orders-list">{selectedHistory.losses.length ? selectedHistory.losses.map((loss) => <div className="today-order-row" key={loss.id}><strong>Hari {loss.day} · {loss.kind === "mortality" ? "Ayam Mati" : "Susut"}</strong><span>{formatKg(loss.kg)}</span></div>) : <p className="orders-empty">Belum ada susut atau kematian tercatat.</p>}</div>}
                   {(historyTab === "Ringkasan" || historyTab === "Hasil Prediksi") && <div className="cycle-forecast">
                     <h3>Estimasi Hasil Siklus</h3>
-                    {selectedHistory.prediction ? <><strong>{selectedHistory.prediction.status}</strong><p>Estimasi Profit: {selectedHistory.prediction.profit_pct}%</p><p>Estimasi hasil: {formatRupiah(selectedHistory.prediction.profit_rp)}</p><small>Hasil model dari data simulasi.</small></> : <p>Belum ada prediksi untuk siklus ini.</p>}
+                    {selectedHistory.prediction ? <><strong>{selectedHistory.prediction.status}</strong><p>Estimasi Profit: {formatProfitPct(selectedHistory.prediction.profit_pct)}</p><p>Estimasi hasil: {formatRupiah(selectedHistory.prediction.profit_rp)}</p><small>Hasil model dari data simulasi.</small></> : <p>Belum ada prediksi untuk siklus ini.</p>}
                     {historyTab === "Hasil Prediksi" && selectedHistory.id === saved.cycle.id && <button className="button button-outline compact-button" type="button" onClick={requestPrediction} disabled={busy}><RotateCcw size={14} /> Perbarui Prediksi</button>}
                   </div>}
                 </section>}
@@ -975,10 +1075,10 @@ function App() {
             <div><dt>Berat</dt><dd>{formatKg(todaySaleKg)}</dd></div>
             <div><dt>Penjualan</dt><dd>{formatRupiah(todayRevenue)}</dd></div>
           </dl>
-          {(todayOrders.length === 0 || !cycleLosses.some((loss) => loss.day === nextDay)) && (
+          {(todayOrders.length === 0 || (nextDay > 1 && !cycleLosses.some((loss) => loss.day === nextDay))) && (
             <ul className="day-completion-notes">
               {todayOrders.length === 0 && <li>Belum ada pesanan yang dicatat hari ini.</li>}
-              {!cycleLosses.some((loss) => loss.day === nextDay) && <li>Susut &amp; ayam mati belum dicatat (Edit Pencatatan).</li>}
+              {nextDay > 1 && !cycleLosses.some((loss) => loss.day === nextDay) && <li>Susut &amp; ayam mati belum dicatat (Edit Pencatatan).</li>}
             </ul>
           )}
           <div className="day-completion-actions">

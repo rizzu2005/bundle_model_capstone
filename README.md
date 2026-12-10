@@ -39,6 +39,25 @@ Buka alamat yang dicetak Vite. Untuk memastikan koneksi dan skema siap, cek bahw
 
 ## Model
 
-Model dilatih dari data simulasi. Hasilnya merupakan estimasi dan akurasinya pada data operasional belum diketahui. Hari yang belum diisi dikirim sebagai `null`. Flask mengambil input prediksi operasional dari data transaksi yang tersimpan. Versi pustaka tim dipertahankan. XGBoost 2.1.4 diperlukan untuk membaca model hari pertama.
+Model profit menggunakan sheet `Dummy_Siklus`; model kehilangan harian menggunakan target
+`susut_kg` dan `mati_kg` dari sheet `Dummy_Harian`. Sheet harian memuat input penjualan dan harga,
+sedangkan label susut/matinya adalah hasil aturan simulasi, bukan catatan kehilangan aktual UMKM.
+Estimasi Hari 2 dibuat setelah Hari 1 ditutup; estimasi Hari 3 dibuat setelah Hari 2 ditutup.
+Estimasi tidak berubah setiap pesanan karena fitur model tidak menggunakan penjualan pada hari yang
+sedang diprediksi. Kematian Hari 2 nol karena belum ada stok umur 3. Akurasi pada kondisi
+operasional belum diketahui.
+
+Ekspor sheet harian dan latih ulang model kehilangan dari `dashboard/dash`:
+
+```powershell
+py export_dummy_harian.py <path-ke-Dummy_Dataset_UMKM_Ayam.xlsx>
+py train_models.py
+```
+
+Skrip ekspor membuat `data/dataset_dummy_harian.csv`; model profit tetap memakai artefak terpilih
+Hari 1–3 di `dashboard/dash/models/`.
+
+Grafik data riil dan transaksi PostgreSQL tetap menampilkan catatan operasional, terpisah dari
+data simulasi yang dipakai untuk prediksi.
 
 Lihat [kontrak model tim](README_integrasi.md), [skema dan API](docs/IMPLEMENTATION.md), [checklist ASAH](docs/FULLSTACK_CHECKLIST.md) dan [laporan QA](docs/FINAL_REPORT.md).
