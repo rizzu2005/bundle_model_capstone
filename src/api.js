@@ -1,12 +1,12 @@
 const baseUrl = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
 
-export async function requestApi(path, { method = "GET", body, responseType = "json" } = {}) {
+export async function requestApi(path, { method = "GET", body, responseType = "json", headers } = {}) {
   let response;
   try {
     response = await fetch(`${baseUrl}/api/v1${path}`, {
       method,
+      headers: { ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...headers },
       ...(body === undefined ? {} : {
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       }),
     });
@@ -16,7 +16,9 @@ export async function requestApi(path, { method = "GET", body, responseType = "j
   if (response.ok && responseType === "blob") return response.blob();
   const data = await response.json().catch(() => null);
   if (!response.ok || data === null) {
-    throw new Error(data?.detail || "Layanan APM tidak dapat dihubungi. Coba lagi.");
+    const error = new Error(data?.detail || data?.error?.message || "Layanan APM tidak dapat dihubungi. Coba lagi.");
+    error.status = response.status;
+    throw error;
   }
   return data;
 }

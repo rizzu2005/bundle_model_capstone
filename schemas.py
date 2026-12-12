@@ -25,6 +25,7 @@ class ChatHistoryMessage(Payload):
 
 class ChatRequest(Payload):
     message: str | None = Field(default=None, min_length=1, max_length=2000)
+    advisor_topic: Literal["today", "profit", "stock", "purchase", "cycle"] | None = None
     conversation_id: UUID | None = None
     history: list[ChatHistoryMessage] = Field(default_factory=list, max_length=6)
     messages: list[ChatHistoryMessage] | None = Field(

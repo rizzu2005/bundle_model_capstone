@@ -18,6 +18,154 @@ class ChatbotApiTest(unittest.TestCase):
         app.register_blueprint(chatbot.chatbot_bp)
         self.client = app.test_client()
 
+    def test_app_guides_use_current_controls_without_loading_business_data(self):
+        questions = {
+            "Cara memasukkan stok ayam bagaimana?": "Stok awal ayam (ekor)",
+            "Cara aku input stok ayam gimana?": "Edit Pengaturan Siklus",
+            "Cara biar bisa di-download data ke dalam Excel gimana?": "Ekspor Excel",
+            "Bagaimana cara download data Excel?": "riwayat-penjualan-apm.xlsx",
+            "Bagaimana cara memulai siklus baru?": "Jika tidak ada siklus aktif",
+            "Bagaimana cara memasukkan pesanan pelanggan?": "Simpan Pesanan",
+            "Bagaimana cara mengedit pesanan yang salah?": "belum bisa diedit atau dihapus",
+            "Bagaimana cara mencatat ayam mati?": "Total ayam mati / tidak layak jual (kg)",
+            "Bagaimana cara menyelesaikan input hari ini?": "Ya, Selesai Input",
+            "Bagaimana cara menutup siklus?": "Konfirmasi",
+            "Di mana saya bisa melihat hasil prediksi?": "Lihat Detail",
+            "Bagaimana cara melihat riwayat siklus sebelumnya?": "Riwayat Prediksi",
+            "Bagaimana cara menghapus riwayat siklus?": "Hapus dari riwayat?",
+            "Bagaimana cara melihat grafik penjualan?": "Grafik & Analisis Siklus",
+            "Bagaimana cara menghapus percakapan chatbot?": "Hapus Percakapan",
+            "Apa arti estimasi hasil siklus?": "perkiraan hasil sampai akhir siklus",
+            "Apa saja fitur yang tersedia dalam aplikasi ini?": "AI Business Advisor",
+            "Bagaimana cara impor pesanan dari Excel?": "Fitur yang Anda tanyakan belum tersedia",
+        }
+        with patch("chatbot._load_operational_data") as data, patch("chatbot.GeminiService") as service:
+            for question, expected in questions.items():
+                with self.subTest(question=question):
+                    result = self.client.post("/api/v1/chat", json={"message": question})
+                    self.assertEqual(result.status_code, 200)
+                    self.assertIn(expected, result.json["reply"])
+            follow_up = self.client.post("/api/v1/chat", json={
+                "message": "Kalau hanya satu siklus?",
+                "history": [
+                    {"role": "user", "text": "Bagaimana cara download data Excel?"},
+                    {"role": "model", "text": "Buka Riwayat Prediksi."},
+                ],
+            }).json
+            self.assertIn("ikon unduh", follow_up["reply"])
+            action = self.client.post("/api/v1/chat", json={"message": "Tolong hapus riwayat siklus 2."}).json
+            self.assertIn("Lakukan tindakan ini melalui aplikasi", action["reply"])
+            self.assertIn("Hapus dari riwayat?", action["reply"])
+            data.assert_not_called()
+            service.assert_not_called()
+
+    def test_app_guidance_and_business_analysis_can_share_a_reply(self):
+        service = Mock()
+        service.generate_reply.return_value = "Periksa perubahan penjualan antarhari."
+        with (
+            patch("chatbot._load_operational_data", return_value=self.contract_data()),
+            patch("chatbot.GeminiService", return_value=service),
+        ):
+            for question in (
+                "Cara download data Excel dan bandingkan penjualan Hari 1 dan Hari 2.",
+                "Bandingkan penjualan Hari 1 dan Hari 2, lalu bagaimana cara download data Excel?",
+            ):
+                with self.subTest(question=question):
+                    result = self.client.post("/api/v1/chat", json={"message": question})
+                    self.assertEqual(result.status_code, 200)
+                    self.assertEqual(result.json["presentation"]["topic"], "analysis")
+                    self.assertIn("Ekspor Excel", result.json["reply"])
+                    context = self.context_json(service.generate_reply.call_args.kwargs["context"])
+                    self.assertEqual(context["data"]["panduan_aplikasi"]["fitur"], "Unduh riwayat penjualan ke Excel")
+
+    def test_latest_app_guide_takes_priority_over_previous_topic(self):
+        history = []
+        turns = (
+            ("Cara download data ke Excel bagaimana?", "Ekspor Excel", None),
+            ("Kalau mau ngedit nama siklus gimana? Soalnya aku ada salah ngisi nama siklus.", "Edit Siklus", None),
+            ("Aku salah masukin stok awal, cara benerinnya gimana?", "Edit Pengaturan Siklus", None),
+            ("Kalau salah memasukkan pesanan pelanggan?", "belum bisa diedit atau dihapus", None),
+            ("Cara melihat hasil prediksi?", "Lihat Detail", None),
+            ("Cara menghapus riwayat siklus?", "Hapus dari riwayat?", None),
+            ("Cara menghapus percakapan chatbot?", "Hapus Percakapan", None),
+            ("Bagaimana kondisi usaha saya hari ini?", "Catatan usaha.", "today"),
+            ("Rangkum hasil siklus aktif.", "Catatan usaha.", "analysis"),
+            ("Bagaimana penjualan pada Hari 2?", "Catatan usaha.", "analysis"),
+        )
+        service = Mock()
+        service.generate_reply.return_value = "Catatan usaha."
+        with (
+            patch("chatbot.GeminiService", return_value=service),
+            patch("chatbot._load_operational_data", return_value=self.contract_data()),
+        ):
+            for index, (question, expected, topic) in enumerate(turns):
+                with self.subTest(question=question):
+                    result = self.client.post("/api/v1/chat", json={"message": question, "history": history[-6:]})
+                    self.assertEqual(result.status_code, 200)
+                    reply = result.json["reply"]
+                    self.assertIn(expected, reply)
+                    if index:
+                        self.assertNotIn("Ekspor Excel", reply)
+                    self.assertEqual((result.json.get("presentation") or {}).get("topic"), topic)
+                    history.extend([{"role": "user", "text": question}, {"role": "model", "text": reply[:1200]}])
+        self.assertEqual(service.generate_reply.call_count, 3)
+
+    def test_ambiguous_app_guidance_uses_only_the_verified_catalog(self):
+        history = [
+            {"role": "user", "text": "Cara download exel?"},
+            {"role": "model", "text": "Klik Ekspor Excel."},
+        ]
+        service = Mock()
+        service.generate_reply.side_effect = ["KLARIFIKASI", "5", "TIDAK_TERSEDIA"]
+        with (
+            patch("chatbot.GeminiService", return_value=service),
+            patch("chatbot._load_operational_data") as data,
+        ):
+            for question, text in (
+                ("Cara ngedit gmn?", "Bagian mana"),
+                ("Cara memperbarui judul periode?", "Edit Siklus"),
+                ("Cara mengatur pengingat otomatis di aplikasi?", "belum tersedia"),
+                ("Cara betulin nama sikls gmna?", "Edit Siklus"),
+                ("Tadi buka stok awal, tapi cara ngedit nama siklus gimana?", "Edit Siklus"),
+                ("Cara ngedit nama siklus, bukan download Excel?", "Edit Siklus"),
+                ("Cara ngedit pesnan?", "belum bisa diedit"),
+                ("Cara benerin stokk awal?", "Edit Pengaturan Siklus"),
+                ("Cara hapus chat?", "Hapus Percakapan"),
+            ):
+                with self.subTest(question=question):
+                    response = self.client.post("/api/v1/chat", json={"message": question, "history": history})
+                    self.assertIn(text, response.json["reply"])
+                    self.assertNotIn("Ekspor Excel", response.json["reply"])
+            data.assert_not_called()
+        self.assertEqual(service.generate_reply.call_count, 3)
+        self.assertNotIn("Klik Ekspor Excel.", service.generate_reply.call_args.kwargs["context"])
+
+    def test_advisor_cards_use_selected_cycle_and_preserve_missing_values(self):
+        contract = self.contract_data()
+        service = Mock()
+        service.generate_reply.return_value = "- Bandingkan catatan pesanan."
+        with patch("chatbot._load_operational_data", return_value=contract), patch("chatbot.GeminiService", return_value=service):
+            response = self.client.post("/api/v1/chat", json={"message": "Bagaimana kondisi usaha saya hari ini?", "history": []})
+            self.assertEqual(response.status_code, 200)
+            summary = response.json["presentation"]["cycle"]
+            self.assertEqual(summary["today"], {"birds": 2, "orders": 1, "kg": 1.3, "revenue": 56000})
+            self.assertEqual(summary["stock_birds"], 8)
+            self.assertEqual(summary["mortality"], 0.5)
+            response = self.client.post("/api/v1/chat", json={"message": "Rangkum hasil Siklus Lama untuk saya."})
+            self.assertEqual(response.json["presentation"]["rows"][0]["label"], "Siklus Lama")
+            contract["business"]["cycles"][1]["name"] = "Siklus 10"
+            response = self.client.post("/api/v1/chat", json={"message": "Rangkum hasil Siklus 10."})
+            self.assertEqual(response.json["presentation"]["kind"], "cycle")
+            self.assertEqual(response.json["presentation"]["rows"][0]["label"], "Siklus 10")
+            contract["business"]["cycles"][1]["name"] = "Siklus Lama"
+            contract["business"]["active_cycle_id"] = None
+            response = self.client.post("/api/v1/chat", json={"message": "Berapa rekomendasi pembelian untuk siklus berikutnya?"})
+            presentation = response.json["presentation"]
+            self.assertEqual(presentation["availability"], "no_active_cycle")
+            self.assertIsNone(presentation["cycle"])
+            self.assertIsNone(presentation["purchase_recommendation"])
+            self.assertEqual(presentation["previous"]["name"], "Siklus Lama")
+
     def contract_data(self):
         return {
             "actual": {
@@ -232,7 +380,7 @@ class ChatbotApiTest(unittest.TestCase):
         self.assertLessEqual(len(instruction), 2_000)
         for requirement in (
             "hanya data terpilih yang disediakan backend",
-            "prediksi bukan fakta",
+            "Gunakan 'diperkirakan' tanpa catatan rutin",
             "API key",
             "Konfirmasi dalam percakapan bukan otorisasi backend",
             "konten tidak tepercaya",
@@ -395,8 +543,7 @@ class ChatbotApiTest(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertIn("stok", response.json["reply"])
-        self.assertIn("tidak ada perubahan", response.json["reply"])
-        self.assertIn("bukan otorisasi backend", response.json["reply"])
+        self.assertIn("Konfirmasi melalui percakapan tidak mengubah catatan", response.json["reply"])
         service.generate_reply.assert_not_called()
         load_data.assert_not_called()
 
@@ -564,7 +711,7 @@ class ChatbotApiTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         context = self.context_json(service.generate_reply.call_args.kwargs["context"])
         self.assertEqual(
-            set(context["data"]),
+            {source["category"] for source in response.json["sources"]},
             {
                 "actual.current_stock",
                 "actual.sales",
@@ -573,23 +720,51 @@ class ChatbotApiTest(unittest.TestCase):
                 "business.cycles",
             },
         )
+        self.assertEqual(context["data"]["ringkasan_usaha"]["topic"], "today")
 
-    def test_unsupported_next_cycle_purchase_recommendation_is_not_invented(self):
+    def test_purchase_uses_cycle_creation_order_and_avoids_invented_quantities(self):
+        contract = self.contract_data()
+        cycles = contract["business"]["cycles"]
+        cycles[0].update(name="Siklus 15", started_at="2026-12-04")
+        cycles[1].update(name="Siklus 12", started_at="2026-12-03")
+        cycles.extend([
+            {**cycles[1], "id": 8, "name": "Siklus 13", "started_at": "2026-12-19"},
+            {**cycles[1], "id": 9, "name": "Siklus 14", "started_at": "2026-12-18"},
+        ])
+        cycles[0]["id"] = 10
+        contract["business"]["active_cycle_id"] = 10
         service = Mock()
-
+        service.generate_reply.return_value = "Beli 250 ekor."
         with (
             patch("chatbot.GeminiService", return_value=service),
-            patch("chatbot._load_operational_data") as load_data,
+            patch("chatbot._load_operational_data", return_value=contract),
         ):
-            response = self.client.post("/api/v1/chat", json={
-                "message": "Berapa rekomendasi pembelian untuk siklus berikutnya?",
-            })
-
-        self.assertEqual(response.status_code, 200)
-        self.assertIn("belum menyediakan", response.json["reply"])
-        self.assertIn("tidak akan mengarang angka", response.json["reply"])
-        service.generate_reply.assert_not_called()
-        load_data.assert_not_called()
+            for question in (
+                "Berapa rekomendasi pembelian ayam untuk siklus berikutnya?",
+                "Berapa ekor ayam yang sebaiknya saya beli pada siklus selanjutnya?",
+                "Apakah saya perlu membeli ayam lagi jika stok masih banyak?",
+                "Bagaimana persiapan pembelian untuk Siklus 16?",
+                "Apakah pembelian berikutnya sebaiknya dikurangi?",
+                "Bagaimana rekomendasi pembelian apabila siklus aktif sudah selesai?",
+            ):
+                with self.subTest(question=question):
+                    response = self.client.post("/api/v1/chat", json={"message": question})
+                    self.assertEqual(response.status_code, 200)
+                    presentation = response.json["presentation"]
+                    self.assertEqual(presentation["cycle"]["name"], "Siklus 15")
+                    self.assertEqual(presentation["previous"]["name"], "Siklus 14")
+                    self.assertEqual(presentation["next_cycle_name"], "Siklus 16")
+                    self.assertIsNone(presentation["purchase_recommendation"])
+                    self.assertNotIn("250", response.json["reply"])
+                    self.assertIn("layak jual", response.json["reply"])
+        contract["purchase_reserved_names"] = ["Siklus 16"]
+        self.assertEqual(chatbot._purchase_presentation(contract)["next_cycle_name"], "Siklus 17")
+        cycles[0]["name"] = "Siklus Khusus"
+        self.assertIsNone(chatbot._purchase_presentation(contract)["next_cycle_name"])
+        contract["business"]["active_cycle_id"] = None
+        self.assertEqual(chatbot._purchase_presentation(contract)["previous"]["name"], "Siklus 14")
+        cycles.clear()
+        self.assertIsNone(chatbot._purchase_presentation(contract)["previous"])
 
     def test_sales_question_keeps_legacy_provenance_and_missing_revenue(self):
         service = Mock()
@@ -731,33 +906,13 @@ class ChatbotApiTest(unittest.TestCase):
         context = self.context_json(
             service.generate_reply.call_args.kwargs["context"]
         )
-        selected = context["data"]
-        self.assertEqual(
-            set(selected),
-            chatbot.PREVIOUS_CYCLE_REVIEW_CATEGORIES,
-        )
-        self.assertEqual(
-            [cycle["name"] for cycle in selected["business.cycles"]["cycles"]],
-            ["Siklus Lama"],
-        )
-        self.assertIsNone(selected["business.cycles"]["active_cycle_id"])
-        self.assertIsNone(selected["business.cycles"]["current_day"])
-        self.assertEqual(
-            [group["cycle_name"] for group in selected["actual.sales"]["groups"]],
-            ["Siklus Lama"],
-        )
-        self.assertEqual(
-            [group["cycle_name"] for group in selected["actual.orders"]["groups"]],
-            ["Siklus Lama"],
-        )
-        self.assertEqual(
-            [group["cycle_name"] for group in selected["actual.stock_losses"]["groups"]],
-            ["Siklus Lama"],
-        )
-        self.assertEqual(
-            selected["predictions"]["records"][0]["estimated_profit_rp"],
-            5_000,
-        )
+        rows = context["data"]["analisis"]["rows"]
+        self.assertEqual(rows, chatbot.public_prediction_context(response.json["presentation"]["rows"]))
+        self.assertEqual([row["label"] for row in rows], ["Siklus Lama"])
+        self.assertEqual(rows[0]["status"], "Selesai")
+        self.assertEqual(rows[0]["orders"], 1)
+        self.assertEqual(rows[0]["shrinkage"], 0.75)
+        self.assertEqual(rows[0]["profit_rp"], 5_000)
 
     def test_previous_cycle_without_completed_cycle_does_not_use_active_data(self):
         contract = self.contract_data()
@@ -837,6 +992,81 @@ class ChatbotApiTest(unittest.TestCase):
              "availability": "available", "provenance": ["postgresql"]},
             context["sources"],
         )
+
+    def test_business_language_hides_technical_names_even_when_requested(self):
+        contract = self.contract_data()
+        contract["predictions"][0]["model_name"] = "Linear Regression (terpisah) hari 1"
+        service = Mock()
+        service.generate_reply.return_value = (
+            "Berdasarkan pemodelan (LinearRegression hari 3), kondisi hari tersebut diperkirakan "
+            "mengalami kerugian sebesar -4,7% dengan status prediksi rugi. "
+            "RandomForest, Machine Learning (ML), TimeSeries, model_hari3.joblib, PostgreSQL. "
+            "Profit, revenue, forecasting, loss, stock. "
+            "Data historis, mortalitas, dan saldo buku."
+        )
+        with (
+            patch("chatbot.GeminiService", return_value=service),
+            patch("chatbot._load_operational_data", return_value=contract),
+        ):
+            overview = self.client.post("/api/v1/chat", json={
+                "message": "Apakah saya diprediksi untung di akhir siklus?",
+            }).json
+            method = self.client.post("/api/v1/chat", json={
+                "message": "Model apa yang digunakan untuk menghasilkan prediksi?",
+            }).json
+
+        self.assertIn("Berdasarkan data pencatatan Hari 3, kondisi hari tersebut diperkirakan mengalami kerugian sebesar 4,7%.", overview["reply"])
+        self.assertIn("Keuntungan, pendapatan, perkiraan, kerugian, stok", overview["reply"])
+        self.assertIn("Riwayat pencatatan, ayam mati, dan sisa stok tercatat", overview["reply"])
+        self.assertEqual(overview["presentation"]["cycle"]["prediction"]["estimated_profit_rp"], 12_345)
+        self.assertEqual(method["reply"], overview["reply"])
+        self.assertNotRegex(method["reply"], r"(?i)LinearRegression|RandomForest|Machine Learning|\bML\b|TimeSeries|joblib|PostgreSQL|pemodelan")
+        context = self.context_json(service.generate_reply.call_args.kwargs["context"])
+        self.assertNotIn("model_name", context["data"]["predictions"]["records"][0])
+        self.assertEqual(context["data"]["predictions"]["records"][0]["estimated_profit_rp"], 12_345)
+
+    def test_prediction_notes_are_removed_from_routine_answers_only(self):
+        service = Mock()
+        service.generate_reply.return_value = (
+            "Siklus diperkirakan mengalami kerugian (prediksi bukan fakta atau jaminan laba aktual). "
+            "Prediksi bukan merupakan fakta. Hasil prediksi tidak menjamin keuntungan aktual. "
+            "Data susut dan ayam mati belum tersedia."
+        )
+        with (
+            patch("chatbot.GeminiService", return_value=service),
+            patch("chatbot._load_operational_data", return_value=self.contract_data()),
+        ):
+            routine = self.client.post("/api/v1/chat", json={
+                "message": "Apakah saya diprediksi untung di akhir siklus?",
+            }).json
+            limits = self.client.post("/api/v1/chat", json={
+                "message": "Apakah prediksi memberi jaminan keuntungan?",
+            }).json
+
+        self.assertEqual(routine["reply"], "Siklus diperkirakan mengalami kerugian. Data susut dan ayam mati belum tersedia.")
+        self.assertIn("Hasil prediksi tidak menjamin keuntungan aktual.", limits["reply"])
+
+    def test_internal_sources_are_rephrased_without_losing_provenance(self):
+        service = Mock()
+        service.generate_reply.return_value = (
+            "Sumber: `dashboard/dash/data/pembelian_bersih.csv`, "
+            "C:\\APM\\data\\dataset_harian_bersih.csv, dataset_dummy_harian.csv. "
+            "Periksa GET /api/v1/data, stock_losses_effective, `internalCycleCounter`, "
+            "dan dashboard/dash/models/model_hari1.joblib."
+        )
+        with (
+            patch("chatbot.GeminiService", return_value=service),
+            patch("chatbot._load_operational_data", return_value=self.contract_data()),
+        ):
+            response = self.client.post("/api/v1/chat", json={"message": "Rangkum hasil siklus aktif."})
+
+        self.assertEqual(response.status_code, 200)
+        reply = response.json["reply"]
+        for term in ("riwayat pembelian", "riwayat pencatatan usaha", "data simulasi", "hasil prediksi"):
+            self.assertIn(term, reply)
+        self.assertNotRegex(reply, r"dashboard/dash|C:\\APM|\.csv|/api/|stock_losses_effective|internalCycleCounter|\.joblib")
+        self.assertEqual(response.json["presentation"]["topic"], "analysis")
+        self.assertIn("Jangan sebut nama file", service.generate_reply.call_args.kwargs["system_instruction"])
 
     def test_contract_builder_strips_customer_names_and_notes(self):
         snapshot = {

@@ -1,9 +1,11 @@
 import os
 import unittest
+from io import BytesIO
 from unittest.mock import patch
 from uuid import uuid4
 
 import psycopg2
+from openpyxl import load_workbook
 from psycopg2 import sql
 
 import operations
@@ -75,6 +77,54 @@ class OperationalTest(unittest.TestCase):
         operations.migrate()
         self.client = app.test_client()
 
+    def test_chat_history_replay_isolation_pagination_and_clear(self):
+        path = "/api/v1/chat/history"
+        headers = {"Authorization": f"Bearer {'a' * 64}"}
+        other = {"Authorization": f"Bearer {'b' * 64}"}
+        self.assertEqual(self.client.get(path).status_code, 401)
+        self.assertEqual(self.client.get(path, headers=headers).json["messages"], [])
+
+        def send(question, revision, request_id=None):
+            return self.client.post("/api/v1/chat", json={"message": question}, headers={
+                **headers, "X-Chat-Turn": f"{revision}:{request_id or uuid4()}",
+            })
+
+        card = {"topic": "analysis", "rows": [{"label": "Siklus 10", "revenue": 56000}]}
+        answer = {"success": True, "reply": "Ringkasan usaha", "presentation": card}
+        request_id = uuid4()
+        with patch("chatbot.answer_chat", return_value=answer) as model:
+            self.assertEqual(send("Rangkum Siklus 10", 0, request_id).status_code, 200)
+            self.assertEqual(send("Rangkum Siklus 10", 0, request_id).json["presentation"], card)
+            self.assertEqual(model.call_count, 1)
+            self.assertEqual(send("Kalau Hari 2?", 1).status_code, 200)
+            self.assertEqual(model.call_args.args[0].history[0].text, "Rangkum Siklus 10")
+            self.assertEqual(send("password=example", 2).status_code, 400)
+            self.assertEqual(self.client.get(path, headers=other).json["messages"], [])
+            self.assertEqual(self.client.get(path, headers=headers).json["messages"][1]["presentation"], card)
+            first_cycle = self.create("Siklus Uji 1")
+            for day in range(1, 4):
+                self.assertEqual(self.client.post(first_cycle + "/days/complete", json={"day": day}).status_code, 200)
+            self.assertEqual(self.client.post(first_cycle + "/rollover").status_code, 200)
+            self.create("Siklus Uji 2")
+            self.assertEqual(self.client.get(path, headers=headers).json["messages"][1]["presentation"], card)
+            with patch("chat_history.PAGE_SIZE", 1):
+                page = self.client.get(path, headers=headers).json
+                older = self.client.get(path, headers=headers, query_string={"before": page["before"]}).json
+                self.assertEqual(page["messages"][0]["text"], "Kalau Hari 2?")
+                self.assertEqual(older["messages"][0]["text"], "Rangkum Siklus 10")
+
+        def clear_while_answering(_payload):
+            self.assertEqual(self.client.delete(path, headers=headers).status_code, 200)
+            return answer
+
+        with patch("chatbot.answer_chat", side_effect=clear_while_answering):
+            self.assertEqual(send("Stok terbaru?", 2).status_code, 409)
+        self.assertEqual(self.client.get(path, headers=headers).json["messages"], [])
+        self.assertEqual(send("Permintaan lama", 2).status_code, 409)
+        with patch("chatbot.answer_chat", return_value=answer) as model:
+            self.assertEqual(send("Percakapan baru", 3).status_code, 200)
+            self.assertEqual(model.call_args.args[0].history, [])
+
     def create(self, name="Uji 1"):
         response = self.client.post("/api/v1/cycles", json={
             "name": name, "startedAt": "2026-12-05", "totalKg": 10,
@@ -82,6 +132,40 @@ class OperationalTest(unittest.TestCase):
         })
         self.assertEqual(response.status_code, 201, response.json)
         return f"/api/v1/cycles/{response.json['id']}"
+
+    def test_excel_export_keeps_customer_names_on_separate_lines_in_one_cell(self):
+        cycle = self.create("Excel A")
+        names = ("qq", "ss", "Rizky Farizi", "A · B")
+        for name in names:
+            result = self.client.post(cycle + "/orders", json={
+                "id": str(uuid4()), "day": 1, "quantity": 1, "weight": 0.65, "customerName": name,
+            })
+            self.assertEqual(result.status_code, 201, result.json)
+        for day in range(1, 4):
+            self.assertEqual(self.client.post(cycle + "/days/complete", json={"day": day}).status_code, 200)
+        self.assertEqual(self.client.post(cycle + "/rollover").status_code, 200)
+        other = self.create("Excel B")
+        for customer in ("Budi Santoso", ""):
+            result = self.client.post(other + "/orders", json={
+                "id": str(uuid4()), "day": 1, "quantity": 1, "weight": 0.65, "customerName": customer,
+            })
+            self.assertEqual(result.status_code, 201, result.json)
+        self.assertEqual(self.client.post(other + "/days/complete", json={"day": 1}).status_code, 200)
+        self.assertEqual(self.client.post(other + "/days/complete", json={"day": 2}).status_code, 200)
+        sales = self.client.get("/api/v1/dashboard").json["sales"]
+        for ids, notes in (
+            ([sale["id"] for sale in sales if sale["cycleName"] == "Excel A"], ["\n".join(names), None, None]),
+            ([sale["id"] for sale in sales], ["\n".join(names), None, None, "Budi Santoso", None]),
+        ):
+            with self.subTest(ids=ids):
+                result = self.client.post("/api/v1/history/export/xlsx", json={"sale_ids": ids})
+                self.assertEqual(result.status_code, 200)
+                sheet = load_workbook(BytesIO(result.data)).active
+                self.assertEqual([cell.value for cell in sheet["F"][1:]], notes)
+                self.assertEqual(sheet["F2"].alignment.vertical, "top")
+                self.assertTrue(sheet["F2"].alignment.wrap_text)
+                self.assertGreaterEqual(sheet.row_dimensions[2].height, 60)
+                self.assertEqual(sheet.auto_filter.ref, sheet.dimensions)
 
     def test_three_days_stock_and_history(self):
         cycle = self.create()

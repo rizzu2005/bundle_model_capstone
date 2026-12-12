@@ -23,7 +23,7 @@ LOGGER = logging.getLogger("apm-api")
 DATA_DIR = Path(__file__).resolve().parent / "dashboard" / "dash" / "data"
 
 
-def load_analytics():
+def load_analytics(*, full_history=False):
     daily_path = DATA_DIR / "dataset_harian_bersih.csv"
     purchase_path = DATA_DIR / "pembelian_bersih.csv"
     daily = []
@@ -51,6 +51,7 @@ def load_analytics():
     for row in daily:
         date = datetime.strptime(row["date"], "%Y-%m-%d").date()
         week = f"{date.isocalendar().year}-W{date.isocalendar().week:02d}"
+        weekly[week].setdefault("date", row["date"])
         weekly[week]["purchases_kg"] += row["purchases_kg"]
         weekly[week]["sales_kg"] += row["sales_kg"]
         weekly[week]["revenue"] += row["revenue"]
@@ -70,16 +71,17 @@ def load_analytics():
     prices.sort(key=lambda item: item["date"], reverse=True)
 
     return {
-        "daily": daily[-30:],
+        "daily": daily if full_history else daily[-30:],
         "weekly": [
             {
                 "week": week,
+                "date": values["date"],
                 "purchases_kg": round(values["purchases_kg"], 1),
                 "sales_kg": round(values["sales_kg"], 1),
                 "sell_price": round(values["revenue"] / values["sales_kg"]) if values["sales_kg"] else 0,
                 "buy_price": round(values["purchase_cost"] / values["purchases_kg"]) if values["purchases_kg"] else 0,
             }
-            for week, values in sorted(weekly.items())[-12:]
+            for week, values in (sorted(weekly.items()) if full_history else sorted(weekly.items())[-12:])
         ],
         "prices": prices[:20],
         "kg_per_ekor": model_siklus.KG_PER_EKOR,
@@ -104,7 +106,7 @@ def response_headers(response):
     allowed = {s.strip() for s in os.getenv("CORS_ORIGINS", "").split(",") if s.strip()}
     if origin and origin in allowed:
         response.headers["Access-Control-Allow-Origin"] = origin
-        response.headers["Access-Control-Allow-Headers"] = "Content-Type"
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Chat-Turn"
         response.headers["Access-Control-Allow-Methods"] = "GET, POST, PATCH, DELETE, OPTIONS"
         response.vary.add("Origin")
     return response
@@ -184,7 +186,7 @@ def health():
 @app.get("/api/v1/analytics")
 def analytics():
     try:
-        return load_analytics()
+        return load_analytics(full_history=request.args.get("period") == "all")
     except (OSError, KeyError, ValueError):
         LOGGER.exception("Gagal membaca dataset tim Data Science.")
         return {"detail": "Data analisis pada folder dashboard tidak dapat dibaca."}, 503
@@ -220,7 +222,8 @@ def prices():
 def export_history(file_format):
     selection = HistoryExport.model_validate(request.get_json())
     with db.transaction() as cursor:
-        sales_by_id = {sale["id"]: sale for sale in db.dashboard(cursor)["sales"]}
+        snapshot = db.dashboard(cursor, note_separator="\n") if file_format == "xlsx" else db.dashboard(cursor)
+        sales_by_id = {sale["id"]: sale for sale in snapshot["sales"]}
     sale_ids = dict.fromkeys(selection.sale_ids)
     if sale_ids.keys() - sales_by_id.keys():
         raise db.Conflict("Riwayat berubah. Muat ulang halaman sebelum mengekspor.")

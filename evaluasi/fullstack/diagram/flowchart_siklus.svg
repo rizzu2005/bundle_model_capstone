@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="730" viewBox="0 0 1000 730" role="img" aria-label="Alur Pencatatan Siklus APM">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs>
+<rect width="1000" height="730" fill="white"/>
+<text x="500.0" y="42" text-anchor="middle" font-family="sans-serif" font-size="27" font-weight="bold">Alur Pencatatan Siklus APM</text>
+<polyline points="500,113 500,144" fill="none" stroke="black" stroke-width="1.6" marker-end="url(#a)"/>
+<polyline points="675,91 722,91" fill="none" stroke="black" stroke-width="1.6" marker-end="url(#a)"/>
+<polyline points="345,181 304,181" fill="none" stroke="black" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="309" y="172" font-family="sans-serif" font-size="13">Tidak</text>
+<polyline points="500,218 500,250" fill="none" stroke="black" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="510" y="238" font-family="sans-serif" font-size="13">Ya</text>
+<polyline points="169,208 169,283 340,283" fill="none" stroke="black" stroke-width="1.6" marker-end="url(#a)"/>
+<polyline points="500,315 500,350" fill="none" stroke="black" stroke-width="1.6" marker-end="url(#a)"/>
+<polyline points="500,415 500,454" fill="none" stroke="black" stroke-width="1.6" marker-end="url(#a)"/>
+<polyline points="650,492 715,492" fill="none" stroke="black" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="658" y="482" font-family="sans-serif" font-size="13">Tidak</text>
+<polyline points="845,450 845,283 660,283" fill="none" stroke="black" stroke-width="1.6" marker-end="url(#a)"/>
+<polyline points="500,530 500,564" fill="none" stroke="black" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="510" y="551" font-family="sans-serif" font-size="13">Ya</text>
+<polyline points="500,622 500,654" fill="none" stroke="black" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="325" y="70" width="350" height="43" rx="21.5" fill="white" stroke="black" stroke-width="1.4"/>
+<text x="500.0" y="96.5" font-family="sans-serif" font-size="15" font-weight="bold" text-anchor="middle">Mulai · Dashboard Status</text>
+<rect x="722" y="67" width="252" height="51" fill="white" stroke="black" stroke-width="1.4"/>
+<text x="848" y="88" font-family="sans-serif" font-size="15" font-weight="bold" text-anchor="middle">AI Business Advisor</text>
+<text x="848" y="107" font-family="sans-serif" font-size="14" text-anchor="middle">Analisis dan panduan opsional</text>
+<polygon points="500.0,144 655,181.0 500.0,218 345,181.0" fill="white" stroke="black"/>
+<text x="500.0" y="186.0" font-family="sans-serif" font-size="15" font-weight="bold" text-anchor="middle">Ada siklus aktif?</text>
+<rect x="34" y="150" width="270" height="58" rx="0" fill="white" stroke="black" stroke-width="1.4"/>
+<text x="169.0" y="174.0" font-family="sans-serif" font-size="15" font-weight="bold" text-anchor="middle">Edit Pengaturan Siklus</text>
+<text x="169.0" y="194.0" font-family="sans-serif" font-size="15" text-anchor="middle">Isi tanggal, stok, dan modal</text>
+<rect x="340" y="250" width="320" height="65" rx="0" fill="white" stroke="black" stroke-width="1.4"/>
+<text x="500.0" y="277.5" font-family="sans-serif" font-size="15" font-weight="bold" text-anchor="middle">Catat pesanan dan susut / mati</text>
+<text x="500.0" y="297.5" font-family="sans-serif" font-size="15" text-anchor="middle">Pantau stok dan estimasi</text>
+<rect x="340" y="350" width="320" height="65" rx="0" fill="white" stroke="black" stroke-width="1.4"/>
+<text x="500.0" y="377.5" font-family="sans-serif" font-size="15" font-weight="bold" text-anchor="middle">Selesai Input Hari Ini</text>
+<text x="500.0" y="397.5" font-family="sans-serif" font-size="15" text-anchor="middle">Periksa ringkasan dan konfirmasi</text>
+<polygon points="500.0,454 650,492.0 500.0,530 350,492.0" fill="white" stroke="black"/>
+<text x="500.0" y="497.0" font-family="sans-serif" font-size="15" font-weight="bold" text-anchor="middle">Hari 3 sudah selesai?</text>
+<rect x="715" y="450" width="260" height="65" rx="0" fill="white" stroke="black" stroke-width="1.4"/>
+<text x="845.0" y="477.5" font-family="sans-serif" font-size="15" font-weight="bold" text-anchor="middle">Buka hari berikutnya</text>
+<text x="845.0" y="497.5" font-family="sans-serif" font-size="15" text-anchor="middle">Hari 2 atau Hari 3</text>
+<rect x="340" y="564" width="320" height="58" rx="0" fill="white" stroke="black" stroke-width="1.4"/>
+<text x="500.0" y="598.0" font-family="sans-serif" font-size="15" font-weight="bold" text-anchor="middle">Tutup Siklus → Konfirmasi</text>
+<rect x="325" y="654" width="350" height="43" rx="21.5" fill="white" stroke="black" stroke-width="1.4"/>
+<text x="500.0" y="680.5" font-family="sans-serif" font-size="15" font-weight="bold" text-anchor="middle">Riwayat Prediksi</text>
+</svg>

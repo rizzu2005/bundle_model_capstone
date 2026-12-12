@@ -34,6 +34,10 @@ class GeminiAPIError(GeminiServiceError):
     """Raised when Gemini rejects or cannot process a request."""
 
 
+class GeminiRateLimitError(GeminiAPIError):
+    """Raised when Gemini returns HTTP 429."""
+
+
 class GeminiEmptyResponseError(GeminiServiceError):
     """Raised when Gemini returns no usable text."""
 
@@ -81,7 +85,9 @@ class GeminiService:
                 )
         except httpx.TimeoutException:
             raise GeminiTimeoutError("Permintaan ke Gemini melewati batas waktu.") from None
-        except errors.APIError:
+        except errors.APIError as error:
+            if error.code == 429:
+                raise GeminiRateLimitError("Batas permintaan Gemini tercapai.") from None
             raise GeminiAPIError("Gemini API gagal memproses permintaan.") from None
         except httpx.HTTPError:
             raise GeminiAPIError("Koneksi ke Gemini gagal.") from None

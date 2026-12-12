@@ -278,7 +278,7 @@ def store_prediction(cursor, cycle_id, day, inputs, result, model_file):
     """, (cycle_id, day, Json(inputs), Json(result), model_file))
 
 
-def dashboard(cursor, *, include_prediction_details=False):
+def dashboard(cursor, *, include_prediction_details=False, note_separator=" · "):
     cursor.execute("SELECT * FROM cycles ORDER BY id DESC")
     rows = cursor.fetchall()
     cycles = [row for row in rows if row["archived_at"] is None]
@@ -300,13 +300,13 @@ def dashboard(cursor, *, include_prediction_details=False):
         SELECT d.cycle_id,c.name,d.day,coalesce(min(o.recorded_on),(d.completed_at AT TIME ZONE 'Asia/Jakarta')::date) AS date,
                coalesce(sum(o.quantity * o.weight_kg),0) AS kg,
                coalesce(sum(o.quantity * o.price_rp),0) AS revenue,
-               string_agg(nullif(o.customer_name,''), ' · ' ORDER BY o.created_at) AS note
+               string_agg(nullif(o.customer_name,''), %s ORDER BY o.created_at) AS note
         FROM cycle_days d JOIN cycles c ON c.id=d.cycle_id LEFT JOIN orders o USING (cycle_id, day)
         WHERE c.archived_at IS NULL
         GROUP BY d.cycle_id,c.name,d.day,d.completed_at
         HAVING count(o.id)>0 OR d.completed_at IS NOT NULL
         ORDER BY d.cycle_id,d.day
-    """)
+    """, (note_separator,))
     sales = [{
         "id": f"{s['cycle_id']}:{s['day']}", "cycleName": s["name"], "cycleId": s["cycle_id"],
         "day": s["day"], "date": s["date"].isoformat(), "kg": float(s["kg"]),
@@ -346,7 +346,9 @@ def dashboard(cursor, *, include_prediction_details=False):
         snapshot = backup["snapshot"]
         imported_name = snapshot["cycle"]["name"] if backup["active_cycle_id"] else None
         sales = [
-            {**item, "id": "legacy:" + str(item.get("id", index))}
+            {**item, "id": "legacy:" + str(item.get("id", index)),
+             **({"note": (item.get("note") or "").replace(" · ", note_separator)}
+                if note_separator != " · " else {})}
             for index, item in enumerate(snapshot.get("sales", []))
             if item.get("cycleName") != imported_name
         ] + sales

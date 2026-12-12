@@ -321,6 +321,7 @@
 .apm-chatbot__table th,
 .apm-chatbot__table td {
   border: 1px solid #dce8df;
+  color: #354b3e;
   padding: 6px 8px;
   text-align: left;
   vertical-align: top;
@@ -328,6 +329,15 @@
 
 .apm-chatbot__table th {
   background: #f3f8f4;
+  font-weight: 700;
+}
+
+.apm-chatbot__table td {
+  font-weight: 600;
+}
+
+.apm-chatbot__table tbody tr:last-child td {
+  border-bottom: 1px solid #dce8df;
 }
 
 .apm-chatbot-page__status,
@@ -485,3 +495,59 @@
     padding: 10px;
   }
 }
+
+.apm-chatbot-page__title h1 { color: #17261e; font-size: clamp(1.35rem, 1.65vw, 2rem); }
+.apm-chatbot-page__title p, .apm-chatbot-page__suggestions > p { font-size: .875rem; }
+.apm-chatbot-page__layout { height: clamp(35rem, calc(100dvh - 135px), 48rem); min-height: 0; grid-template-columns: minmax(0, 1fr) minmax(0, 3.1fr); gap: 16px; }
+.apm-chatbot-page__suggestions { overflow: auto; }
+.apm-chatbot-page__suggestion-heading h2 { font-size: clamp(1.05rem, 1.15vw, 1.38rem); }
+.apm-chatbot-page__suggestion { min-height: 52px; font-size: .875rem; }
+.apm-chatbot-page__conversation-header { background: #f7faf8; }
+.apm-chatbot-page__notice { font-size: .8rem; }
+.apm-chatbot-page__empty { flex: none; padding-top: clamp(28px, 6vh, 58px); gap: 4px; }
+.apm-chatbot-page__empty-icon { width: auto; height: auto; margin-bottom: 12px; color: #769886; background: transparent; }
+.apm-chatbot-page__empty strong, .apm-chatbot-page__empty p { max-width: 100%; font-size: .95rem; }
+.apm-chatbot-page__avatar { color: white; background: #087443; border-color: transparent; }
+.apm-chatbot__message--user .apm-chatbot-page__avatar { background: #0b5837; }
+.apm-chatbot__message-content { border-radius: 14px; }
+.apm-chatbot__message--model .apm-chatbot__message-content {
+  width: min(91%, 1000px);
+  max-width: calc(100% - 43px);
+  border-color: #c1e4cf;
+  border-left-color: #087443;
+  box-shadow: 0 2px 7px #135c3520;
+}
+.apm-chatbot__message--user .apm-chatbot__message-content { max-width: min(78%, 740px); }
+.advisor-message-label { color: #087443; font-size: .82rem; }
+.apm-chatbot__message--user .advisor-message-label { color: #c9e8d5; }
+.advisor-reply-card { display: grid; min-width: 0; gap: 8px; padding: 13px; border: 1px solid #d4e7da; border-radius: 11px; background: #f3f8f5; }
+.advisor-reply-card--accent { border-color: #bae3cb; background: #e7f4ec; }
+.advisor-reply-card h4 { display: flex; gap: 7px; align-items: center; color: #095736; }
+.advisor-reply-card h4 svg { flex: 0 0 auto; }
+.advisor-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.advisor-metric { display: flex; min-width: 0; align-items: start; gap: 7px; padding: 8px; border: 1px solid #dce9e0; border-radius: 8px; background: #fff; }
+.advisor-metric svg { flex: 0 0 auto; color: #087443; }
+.advisor-metric div { min-width: 0; display: grid; gap: 3px; }
+.advisor-metric span, .advisor-metric small { color: #53695c; }
+.advisor-metric strong { color: #17261e; font-size: 1rem; }
+.apm-chatbot-page__form textarea { max-height: 115px; font-size: 1rem; }
+.apm-chatbot-page__form button { width: 46px; height: 46px; }
+@media (max-width: 1100px) {
+  .apm-chatbot-page__layout { grid-template-columns: minmax(187px, .9fr) minmax(0, 2.8fr); }
+}
+@media (max-width: 800px) {
+  .apm-chatbot-page__layout { height: auto; grid-template-columns: minmax(0, 1fr); }
+  .apm-chatbot-page__conversation { height: clamp(28rem, 72dvh, 42rem); min-height: 0; }
+}
+@media (max-width: 620px) {
+  .advisor-metrics { grid-template-columns: minmax(0, 1fr); }
+  .apm-chatbot-page__avatar { width: 28px; height: 28px; }
+  .apm-chatbot__message--model .apm-chatbot__message-content { max-width: calc(100% - 37px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .apm-chatbot-page__messages { scroll-behavior: auto; }
+}
+
+.advisor-prediction-badge { display: inline-block; justify-self: start; border-radius: 999px; padding: 2px 8px; color: #40554a; background: #e8efea; font-size: .83rem; }
+.advisor-prediction-badge[data-status="Untung"] { color: #095736; background: #d7f0df; }
+.advisor-prediction-badge[data-status="Rugi"] { color: #8f2525; background: #fce1e0; }

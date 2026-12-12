@@ -63,12 +63,12 @@ def excel_report(rows):
             if isinstance(value, str):
                 cell.data_type = "s"
             cell.fill, cell.font, cell.border = stripes[row_number % 2], data_font, border
-            cell.alignment = Alignment(vertical="center", wrap_text=column in (2, 6))
+            cell.alignment = Alignment(vertical="top" if column == 6 else "center", wrap_text=column in (2, 6))
         sheet.cell(row_number, 1).number_format = "dd/mm/yyyy"
         sheet.cell(row_number, 4).number_format = '#,##0.000" kg"' if weight % 1 else '#,##0" kg"'
         sheet.cell(row_number, 5).number_format = '"Rp "#,##0.00' if revenue % 1 else '"Rp "#,##0'
         for index in (1, 3, 4, 5):
-            length = max((len(line) for line in str(row[index]).splitlines()), default=0)
+            length = max((len(line) for line in str(values[index]).splitlines()), default=0)
             widths[index] = max(widths[index], length + (6 if index in (3, 4) else 3))
 
     widths[1] = min(widths[1], 34)

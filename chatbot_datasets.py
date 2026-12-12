@@ -325,3 +325,22 @@ def build_dataset_context(question):
             "availability": "available" if rows else "no_records",
         })
     return summaries, sources
+
+
+def historical_monthly_trend(limit=6):
+    """Use the operational historical dataset as a separate series."""
+    groups = defaultdict(list)
+    for row in _read_rows("historical_daily"):
+        day = row.get("tanggal") or ""
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+            groups[day[:7]].append(row)
+    series = []
+    for month, rows in sorted(groups.items())[-limit:]:
+        kg, revenue = _sum(rows, "kg_terjual"), _sum(rows, "pendapatan")
+        bought, capital = _sum(rows, "kg_beli"), _sum(rows, "modal_beli")
+        series.append({
+            "label": month, "kg": kg, "revenue": revenue,
+            "sell_price": round(revenue / kg, 2) if kg else None,
+            "buy_price": round(capital / bought, 2) if bought else None,
+        })
+    return series

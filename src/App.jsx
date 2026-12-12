@@ -1,6 +1,8 @@
 import apmLogo from "./assets/logo-angga-putra-mandiri-sidebar.png";
 import { createOrderId, requestApi } from "./api";
 import Chatbot from "./Chatbot.jsx";
+import HistoricalChart from "./HistoricalChart.jsx";
+import { predictionAppearance } from "./predictionAppearance";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -219,7 +221,8 @@ function App() {
   const [showRecordingMenu, setShowRecordingMenu] = useState(false);
   const [showLossModal, setShowLossModal] = useState(false);
   const [lossDraft, setLossDraft] = useState({ shrinkage: "", mortality: "" });
-  const [analyticsPeriod, setAnalyticsPeriod] = useState("30");
+  const [confirmedZeroLoss, setConfirmedZeroLoss] = useState(null);
+  const [analyticsPeriod, setAnalyticsPeriod] = useState("all");
   const [cycleDraft, setCycleDraft] = useState(saved.cycle);
   const [orderDraft, setOrderDraft] = useState({
     quantity: "",
@@ -292,7 +295,7 @@ function App() {
     void loadDashboard();
     requestApi("/health").then((data) => setModelOnline(data.model === "files_present"))
       .catch(() => setModelOnline(false));
-    requestApi("/analytics").then(setAnalytics).catch((error) => setAnalyticsError(error.message));
+    requestApi("/analytics?period=all").then(setAnalytics).catch((error) => setAnalyticsError(error.message));
   }, []);
 
   const cycleSales = saved.sales.filter((sale) => saved.cycle.id != null && sale.cycleId === saved.cycle.id);
@@ -321,6 +324,15 @@ function App() {
   const lossEstimateDaysLabel = activeLossEstimates.length > 1
     ? `Hari ${activeLossEstimates[0].hari}–${activeLossEstimates.at(-1).hari}`
     : lossEstimate ? `Hari ${lossEstimate.hari}` : "";
+  const confirmedZeroForDay = confirmedZeroLoss?.cycleId === saved.cycle.id && confirmedZeroLoss?.day === saved.currentDay;
+  const shrinkageRecorded = cycleLosses.some((loss) => loss.kind === "shrinkage")
+    || (confirmedZeroForDay && confirmedZeroLoss.shrinkage);
+  const mortalityRecorded = cycleLosses.some((loss) => loss.kind === "mortality")
+    || (confirmedZeroForDay && confirmedZeroLoss.mortality);
+  const shrinkageAvailable = shrinkageRecorded || activeLossEstimates.some((item) => Number.isFinite(item.susut_kg));
+  const mortalityAvailable = mortalityRecorded || activeLossEstimates.some((item) => Number.isFinite(item.mati_kg));
+  const shrinkageCardKg = shrinkageRecorded ? shrinkageKg : displayedShrinkageKg;
+  const mortalityCardKg = mortalityRecorded ? mortalityKg : displayedMortalityKg;
   const remainingKg = Math.max(Number(saved.cycle.totalKg || 0) - saleKg - actualLossKg, 0);
   const stockPct = saved.cycle.totalKg ? Math.min((saleKg / saved.cycle.totalKg) * 100, 100) : 0;
   const stockPctLabel = stockPct > 0 && stockPct < 0.01
@@ -391,11 +403,14 @@ function App() {
       && (!historyDate || (historyDate >= cycle.start && historyDate <= (cycle.end ?? cycle.start)));
   });
   const selectedHistory = historySelection === undefined ? history[0] : history.find((cycle) => cycle.key === historySelection);
+  const forecast = predictionAppearance(prediction?.status, prediction?.profit_pct, prediction?.profit_rp);
+  const historyPrediction = selectedHistory?.prediction;
+  const historyForecast = predictionAppearance(historyPrediction?.status, historyPrediction?.profit_pct, historyPrediction?.profit_rp);
   const filteredSales = history.flatMap((cycle) => cycle.sales);
 
   const activeAnalytics = analyticsPeriod === "active";
-  const historicalDays = analytics?.daily.slice(-Number(analyticsPeriod)) ?? [];
-  const historicalWeeks = analytics?.weekly.slice(-Math.ceil(Number(analyticsPeriod) / 7)) ?? [];
+  const historicalDays = (analyticsPeriod === "all" ? analytics?.daily : analytics?.daily.slice(-Number(analyticsPeriod))) ?? [];
+  const historicalWeeks = (analyticsPeriod === "all" ? analytics?.weekly : analytics?.weekly.slice(-Math.ceil(Number(analyticsPeriod) / 7))) ?? [];
   const activeDays = [];
   let stockKg = saved.cycle.totalKg;
   for (let day = 1; day <= nextDay; day += 1) {
@@ -599,6 +614,13 @@ function App() {
       const data = await requestApi(`/cycles/${saved.cycle.id}/losses`, {
         method: "PATCH",
         body: { day: nextDay, shrinkage_kg: Number(lossDraft.shrinkage), mortality_kg: Number(lossDraft.mortality) },
+      });
+      // The dashboard response omits zero totals. Retain explicit zeros confirmed by this save for the current day.
+      setConfirmedZeroLoss({
+        cycleId: saved.cycle.id,
+        day: nextDay,
+        shrinkage: lossDraft.shrinkage !== "" && Number(lossDraft.shrinkage) === 0,
+        mortality: lossDraft.mortality !== "" && Number(lossDraft.mortality) === 0,
       });
       setSaved(dashboardState(data));
       setShowLossModal(false);
@@ -811,9 +833,10 @@ function App() {
               <section className="status-summary-grid" aria-label="Ringkasan status">
                 <StatusCard icon={ShoppingCart} label="PENJUALAN HARI INI" value={formatRupiah(todayRevenue)} detail={`${todayBirdCount.toLocaleString("id-ID")} ekor • ${formatKg(todaySaleKg)} • ${todayOrders.length} pesanan`} />
                 <StatusCard icon={TrendingUp} label="ESTIMASI HASIL SIKLUS" tone="estimate"
-                  badge={prediction?.status} value={prediction ? formatProfitPct(prediction.profit_pct) : "—"}
-                  detail={prediction
-                    ? `${formatRupiah(prediction.profit_rp)} • ${prediction.model} • bukan laba aktual`
+                  badge={forecast.status} value={forecast.status ? formatProfitPct(prediction.profit_pct) : "—"}
+                  detail={forecast.status
+                    ? <><span className="prediction-figure">{formatRupiah(prediction.profit_rp)}</span>
+                       {[1, 2, 3].includes(Number(prediction.hari_terisi)) && ` • Prediksi Hari ${Number(prediction.hari_terisi)}`}</>
                     : modelOnline === false ? "Model belum tersedia" : "Belum ada prediksi"} />
                 <StatusCard icon={Package} label="SISA AYAM" value={`${remainingBirds.toLocaleString("id-ID")} ekor`} detail={`≈ ${formatKg(remainingKg, 3)} • dari ${Number(saved.cycle.totalBirds || 0).toLocaleString("id-ID")} ekor awal`} />
               </section>
@@ -891,20 +914,22 @@ function App() {
                 <div className="overall-layout">
                   <div className="overall-grid">
                     <StatusCard icon={ShoppingCart} label="Total Ayam Terjual" value={`${soldBirdCount.toLocaleString("id-ID")} ekor`} detail={formatKg(saleKg)} />
-                    <StatusCard icon={ArrowDown} label="Susut Ayam" value={formatKg(displayedShrinkageKg)}
-                      detail={shrinkageKg > 0 ? "Tercatat" : activeLossEstimates.length ? `Estimasi ${lossEstimateDaysLabel} (Dummy_Harian)` : "Belum dicatat"} />
-                    <StatusCard icon={X} label="Ayam Mati / Tidak Layak Jual" value={formatKg(displayedMortalityKg)}
-                      detail={mortalityKg > 0 ? deadBirds ? `${deadBirds} ekor tercatat` : "Berat tercatat" : day3LossEstimate ? "Estimasi Hari 3 (Dummy_Harian)" : day2LossEstimate ? "Estimasi Hari 2 (Dummy_Harian)" : "Belum dicatat"} />
-                    <StatusCard icon={Banknote} label="Total Pendapatan Penjualan" value={formatRupiah(totalRevenue)} />
-                    <StatusCard icon={ClipboardList} label="Total Modal Pembelian Ayam" value={formatRupiah(totalPurchaseCost)} />
+                    <StatusCard icon={ArrowDown} label="Susut Ayam" value={formatKg(shrinkageAvailable ? shrinkageCardKg : 0)}
+                      tone={shrinkageAvailable && shrinkageCardKg > 0 ? "loss-shrinkage" : ""}
+                      detail={shrinkageRecorded ? "Tercatat" : shrinkageAvailable ? `Estimasi ${lossEstimateDaysLabel}` : "Belum dicatat"} />
+                    <StatusCard icon={X} label="Ayam Mati / Tidak Layak Jual" value={formatKg(mortalityAvailable ? mortalityCardKg : 0)}
+                      tone={mortalityAvailable && mortalityCardKg > 0 ? "loss-mortality" : ""}
+                      detail={mortalityRecorded ? deadBirds ? `${deadBirds} ekor tercatat` : "Berat tercatat" : mortalityAvailable ? `Estimasi ${lossEstimateDaysLabel}` : "Belum dicatat"} />
+                    <StatusCard icon={Banknote} label="Total Pendapatan Penjualan" value={formatRupiah(totalRevenue)} fitCurrency />
+                    <StatusCard icon={ClipboardList} label="Total Modal Pembelian Ayam" value={formatRupiah(totalPurchaseCost)} fitCurrency />
                   </div>
                   <div className="cycle-forecast">
                     <h3>Estimasi Hasil Siklus</h3>
-                    <small>(Model ML)</small>
-                    <strong><BarChart3 size={16} /> Status: {prediction?.status ?? "—"}</strong>
-                    <p>Estimasi Profit: {prediction ? formatRupiah(prediction.profit_rp) : "—"}</p>
-                    <small>{prediction
-                      ? `${formatProfitPct(prediction.profit_pct, { signed: true })} • ${prediction.model}`
+                    <strong><BarChart3 size={16} /> Status: {forecast.status ?? "Belum tersedia"}</strong>
+                    <p>Estimasi Profit: {forecast.status ? formatRupiah(prediction.profit_rp) : "—"}</p>
+                    <small>{forecast.status
+                      ? <><span className="prediction-figure">{formatProfitPct(prediction.profit_pct, { signed: true })}</span>
+                        {[1, 2, 3].includes(Number(prediction.hari_terisi)) && ` • Prediksi Hari ${Number(prediction.hari_terisi)}`}</>
                       : "Akan dihitung setelah penjualan hari pertama dicatat."}</small>
                   </div>
                 </div>
@@ -915,16 +940,16 @@ function App() {
               </section>
 
               <section className="analytics-section">
-                <div className="analytics-title-row"><div><h2>Grafik &amp; Analisis Siklus</h2></div><select className="analytics-period" aria-label="Periode grafik historis" value={analyticsPeriod} onChange={(event) => setAnalyticsPeriod(event.target.value)}><option value="30">30 hari terakhir</option><option value="14">14 hari terakhir</option><option value="7">7 hari terakhir</option><option value="active">Siklus aktif</option></select></div>
+                <div className="analytics-title-row"><div><h2>Grafik &amp; Analisis Siklus</h2></div><select className="analytics-period" aria-label="Periode grafik historis" value={analyticsPeriod} onChange={(event) => setAnalyticsPeriod(event.target.value)}><option value="all">Seluruh histori</option><option value="30">30 hari terakhir</option><option value="14">14 hari terakhir</option><option value="7">7 hari terakhir</option><option value="active">Siklus aktif</option></select></div>
                 {!activeAnalytics && analyticsError && <div className="analytics-error"><AlertTriangle size={15} />{analyticsError}</div>}
                 {activeAnalytics ? <div className="analytics-grid">
                   <LineChartPanel title="Penjualan siklus aktif" subtitle="Volume per hari · kg" data={activeDays.filter((day) => day.sales_kg !== null)} valueKey="sales_kg" label="Penjualan" format={formatKg} accent="green" />
                   <LineChartPanel title="Omzet siklus aktif" subtitle="Pendapatan per hari · rupiah" data={activeDays.filter((day) => day.revenue !== null)} valueKey="revenue" label="Omzet" format={formatRupiah} accent="green" />
                   <StockChartPanel title="Stok aktual dan penyesuaian" subtitle="Stok tercatat dan susut/mati aktual · kg" data={activeDays} />
                 </div> : analytics && <div className="analytics-grid">
-                  <LineChartPanel title="Pembelian vs penjualan per minggu (kg)" data={historicalWeeks} valueKey="purchases_kg" secondaryKey="sales_kg" label="Pembelian" secondaryLabel="Penjualan" format={formatKg} accent="green" />
-                  <LineChartPanel title="Harga jual vs harga beli (Rp/kg)" data={historicalWeeks} valueKey="sell_price" secondaryKey="buy_price" label="Harga jual" secondaryLabel="Harga beli" format={(value) => formatRupiah(value, true)} accent="green" />
-                  <LineChartPanel title="Stok akhir dan kejadian susut/mati yang tercatat" data={historicalDays.map((row) => ({ ...row, losses: row.shrinkage_kg + row.mortality_kg }))} valueKey="stock_kg" secondaryKey="losses" label="Stok akhir" secondaryLabel="Susut & mati" format={formatKg} accent="green" />
+                  <HistoricalChart title="Pembelian vs penjualan per minggu (kg)" data={historicalWeeks} series={[{ key: "purchases_kg", label: "Pembelian" }, { key: "sales_kg", label: "Penjualan" }]} format={(value) => formatKg(value, 3)} />
+                  <HistoricalChart title="Harga jual vs harga beli (Rp/kg)" data={historicalWeeks} series={[{ key: "sell_price", label: "Harga jual" }, { key: "buy_price", label: "Harga beli" }]} format={(value) => `${formatRupiah(value)}/kg`} />
+                  <HistoricalChart wide title="Stok akhir dan kejadian susut/mati yang tercatat" data={historicalDays.map((row) => ({ ...row, losses: row.shrinkage_kg + row.mortality_kg }))} series={[{ key: "stock_kg", label: "Stok akhir" }, { key: "losses", label: "Susut & mati" }]} format={(value) => formatKg(value, 3)} />
                 </div>}
                 <div className="analytics-disclaimer"><CircleHelp size={14} /><span>{activeAnalytics ? "Grafik siklus aktif menggunakan transaksi yang tersimpan di PostgreSQL." : "Grafik historis menggunakan data dari folder dashboard tim Data Science."}</span></div>
               </section>
@@ -987,9 +1012,16 @@ function App() {
                   </div>}
                   {historyTab === "Pemesanan" && <div className="today-orders-list">{selectedHistory.orders.length ? selectedHistory.orders.map((order) => <div className="today-order-row" key={order.id}><div><strong>{order.customerName || "Pesanan"}</strong><span>Hari {order.day} · {order.quantity} ekor · {formatKg(order.totalKg)}</span></div><strong>{formatRupiah(order.totalPrice)}</strong></div>) : <p className="orders-empty">Belum ada pesanan tercatat.</p>}</div>}
                   {historyTab === "Pencatatan Stok" && <div className="today-orders-list">{selectedHistory.losses.length ? selectedHistory.losses.map((loss) => <div className="today-order-row" key={loss.id}><strong>Hari {loss.day} · {loss.kind === "mortality" ? "Ayam Mati" : "Susut"}</strong><span>{formatKg(loss.kg)}</span></div>) : <p className="orders-empty">Belum ada susut atau kematian tercatat.</p>}</div>}
-                  {(historyTab === "Ringkasan" || historyTab === "Hasil Prediksi") && <div className="cycle-forecast">
+                  {(historyTab === "Ringkasan" || historyTab === "Hasil Prediksi") && <div
+                    className="cycle-forecast prediction-card"
+                    data-prediction-tone={historyForecast.tone}>
                     <h3>Estimasi Hasil Siklus</h3>
-                    {selectedHistory.prediction ? <><strong>{selectedHistory.prediction.status}</strong><p>Estimasi Profit: {formatProfitPct(selectedHistory.prediction.profit_pct)}</p><p>Estimasi hasil: {formatRupiah(selectedHistory.prediction.profit_rp)}</p><small>Hasil model dari data simulasi.</small></> : <p>Belum ada prediksi untuk siklus ini.</p>}
+                    {historyForecast.status ? <>
+                      <strong>{historyForecast.status}</strong>
+                      <p>Estimasi Profit: {formatProfitPct(historyPrediction.profit_pct)}</p>
+                      <p>Estimasi hasil: {formatRupiah(historyPrediction.profit_rp)}</p>
+                      {String(historyPrediction.id).startsWith("legacy:") && <small>Prediksi dari riwayat impor. Sumber input tidak tercatat.</small>}
+                    </> : <p>Belum ada prediksi untuk siklus ini.</p>}
                     {historyTab === "Hasil Prediksi" && selectedHistory.id === saved.cycle.id && <button className="button button-outline compact-button" type="button" onClick={requestPrediction} disabled={busy}><RotateCcw size={14} /> Perbarui Prediksi</button>}
                   </div>}
                 </section>}
@@ -998,10 +1030,12 @@ function App() {
           )}
 
           <Chatbot
+            Modal={Modal}
             hidden={page !== "chatbot"}
             onOpenMenu={() => setMobileNavOpen(true)}
             cycleName={saved.cycle.name}
             cycleDay={nextDay}
+            hasPrediction={Boolean(prediction)}
           />
         </div>
       </main>
@@ -1053,8 +1087,8 @@ function App() {
           <p><strong>{archiveDraft.name}</strong> akan diarsipkan. Pesanan, pencatatan stok, dan prediksinya tetap tersimpan di database.</p>
           {historyActionError && <p className="order-input-note order-input-error" role="alert">{historyActionError}</p>}
           <div className="date-editor-actions">
-            <button className="button button-outline" type="button" disabled={busy} onClick={() => setArchiveDraft(null)} autoFocus>Batal</button>
-            <button className="button date-editor-cancel" type="button" disabled={busy} onClick={archiveHistoryCycle}>Hapus</button>
+            <button className="button date-editor-cancel" type="button" disabled={busy} onClick={() => setArchiveDraft(null)} autoFocus>Batal</button>
+            <button className="button button-green" type="button" disabled={busy} onClick={archiveHistoryCycle}>Hapus</button>
           </div>
         </Modal>
       )}
@@ -1273,12 +1307,47 @@ function ChartEmpty() {
   return <div className="chart-empty"><BarChart3 size={22} /><span>Data analisis belum tersedia.</span></div>;
 }
 
-function StatusCard({ icon: Icon, label, value, detail, badge, tone = "" }) {
-  return <div className={`status-card ${tone}`}>
+function StatusCard({ icon: Icon, label, value, detail, badge, tone = "", fitCurrency = false }) {
+  const cardRef = useRef(null);
+  const measureRef = useRef(null);
+  const [fit, setFit] = useState({ wide: false, scale: 1 });
+  const displayValue = fitCurrency ? value.replace(/^Rp /, "Rp\u00a0") : value;
+
+  useLayoutEffect(() => {
+    if (!fitCurrency) return;
+    const card = cardRef.current;
+    const measure = measureRef.current;
+    const icon = card.querySelector(".record-icon");
+    function resize() {
+      const style = getComputedStyle(card);
+      const innerWidth = card.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const columnWidth = innerWidth - icon.offsetWidth - parseFloat(style.columnGap);
+      const textWidth = measure.getBoundingClientRect().width;
+      if (innerWidth <= 0 || textWidth <= 0) return;
+      const minimumScale = Math.min(1, 14 / parseFloat(getComputedStyle(measure).fontSize));
+      const wide = columnWidth < textWidth * minimumScale + 1;
+      const scale = Math.min(1, Math.max(0, ((wide ? innerWidth : columnWidth) - 1) / textWidth));
+      setFit((current) => current.wide === wide && current.scale === scale ? current : { wide, scale });
+    }
+    const observer = new ResizeObserver(resize);
+    observer.observe(card);
+    observer.observe(measure);
+    resize();
+    return () => observer.disconnect();
+  }, [displayValue, fitCurrency]);
+
+  return <div ref={cardRef} className={`status-card ${tone}${fitCurrency ? " currency-card" : ""}${fitCurrency && fit.wide ? " currency-card-wide" : ""}`}>
     <span className="record-icon"><Icon size={20} /></span>
     <div className="record-copy">
       <strong className="status-card-label">{label}</strong>
-      <span className="status-card-value">{value}</span>
+      <span className="status-card-value">
+        {fitCurrency ? <>
+          <span className="currency-card-amount" style={{ fontSize: `${fit.scale * 100}%` }}>{displayValue}</span>
+          <span className="currency-card-probe" aria-hidden="true">
+            <span className="currency-card-measure" ref={measureRef}>{displayValue}</span>
+          </span>
+        </> : displayValue}
+      </span>
       {detail && <span className="status-card-detail">{detail}</span>}
     </div>
     {badge && <PredictionBadge prediction={{ status: badge }} />}

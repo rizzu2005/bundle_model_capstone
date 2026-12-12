@@ -1,13 +1,37 @@
 # APM - Dashboard Siklus Ayam
 
-APM membantu pemilik atau pengelola usaha ayam mencatat pembelian awal, pesanan, stok, dan hasil siklus tiga hari. Browser React/Vite memakai HTTP Fetch ke Flask. PostgreSQL menyimpan pencatatan operasional. Flask juga menjalankan paket model tim dan membaca CSV historis tim Data Science.
+APM adalah proyek Capstone ASAH 2026 untuk Angga Putra Mandiri. Aplikasi membantu pemilik dan pengelola usaha ayam mencatat modal pembelian, pesanan, stok, penyusutan bobot, dan ayam mati dalam siklus tiga hari. Ringkasan penjualan, estimasi hasil, dan riwayat membantu pengelola meninjau kondisi usaha.
 
-## Menjalankan aplikasi untuk anggota tim
+## Fitur utama
 
-Gunakan branch yang disepakati tim. Branch yang diperiksa saat menyiapkan koneksi Neon adalah `feature/fullstack-apm`. Perubahan Neon ini perlu tersedia pada branch tim sebelum anggota lain mengambilnya.
+- **Dashboard Status** untuk mengatur siklus, mencatat pesanan, melihat pesanan hari ini, dan memantau stok.
+- **Pencatatan Keseluruhan** untuk mencatat susut dan ayam mati, memeriksa modal dan penjualan, serta melihat estimasi hasil siklus.
+- **Riwayat Prediksi** untuk membuka detail siklus, mengganti nama, mengarsipkan siklus selesai, dan mengekspor riwayat ke Excel.
+- **Grafik & Analisis Siklus** untuk meninjau volume, harga, dan stok historis atau pencatatan siklus aktif.
+- **AI Business Advisor** untuk analisis berdasarkan hari, tanggal, dan siklus, perbandingan, saran, serta panduan penggunaan. Riwayat percakapan tersimpan per sesi browser di Neon PostgreSQL.
+- **Antarmuka responsif** untuk navigasi, form, grafik, dan tabel pada desktop, tablet, dan ponsel.
+
+## Teknologi
+
+| Bagian | Implementasi |
+|---|---|
+| Frontend | React, Vite, CSS proyek, dan Lucide React |
+| Komunikasi | Fetch dan REST API |
+| Backend | Flask dengan Waitress dan Pydantic |
+| Database | Neon PostgreSQL melalui psycopg2 |
+| Gen AI | Gemini melalui Google Gen AI SDK di Flask |
+| Data Science | Artefak joblib dan pustaka model pada requirements_model.txt, serta CSV historis tim |
+| Ekspor | openpyxl untuk XLSX, serta CSV melalui API |
+| Kolaborasi | Git dan GitHub |
+
+Browser mengakses Flask melalui REST API. Flask menangani transaksi Neon, membentuk input model dari pencatatan, membaca data historis, dan memanggil Gemini saat diperlukan. Lihat [arsitektur sistem](docs/README_FS_ARSITEKTUR.md).
+
+## Menjalankan aplikasi
+
+Contoh berikut menggunakan PowerShell. Setelah clone, gunakan branch yang sudah disepakati tim dan memuat revisi yang diperlukan.
 
 ```powershell
-git clone --branch feature/fullstack-apm https://github.com/rizzu2005/bundle_model_capstone.git
+git clone https://github.com/rizzu2005/bundle_model_capstone.git
 cd bundle_model_capstone
 py -3.12 -m venv .venv
 .venv/Scripts/python -m pip install -r requirements_api.txt
@@ -15,9 +39,23 @@ npm ci
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-Isi `.env` lewat VS Code dengan `DATABASE_URL` untuk role aplikasi pada project Neon `apm-capstone`, branch `development`, dan database `neondb`. Ambil URL lewat jalur privat tim dan pertahankan parameter TLS dari Neon. Jika memakai Neon, anggota tim tidak perlu memasang PostgreSQL lokal atau XAMPP. Pemilihan branch, migrasi oleh maintainer, pembuatan role, pgAdmin, dan backup dijelaskan di [Panduan Neon](docs/IMPLEMENTATION.md#database-bersama-di-neon). Konfigurasi PostgreSQL lokal juga tetap didukung melalui `DATABASE_URL`.
+Gunakan [.env.example](.env.example) sebagai acuan. Isi kredensial di `.env` melalui jalur privat tim. Anggota tim yang memakai Neon tidak perlu memasang PostgreSQL Server lokal. PostgreSQL lokal tetap dapat dipakai untuk pengembangan terpisah melalui `DATABASE_URL`.
 
-Jalankan API pada terminal pertama lalu jalankan Vite pada terminal kedua.
+| Variabel | Penggunaan |
+|---|---|
+| `DATABASE_URL` | URL pooled Neon untuk aplikasi, pada branch `development` dan database `neondb`. Pertahankan parameter TLS dari Neon Connect. |
+| `DATABASE_MIGRATION_URL` | URL direct opsional untuk maintainer yang menerapkan migrasi pada target yang ditentukan. |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | Kredensial dan ID model yang dibaca Flask. |
+| `API_HOST`, `API_PORT` | Alamat Flask, default `127.0.0.1:8000`. |
+| `VITE_API_BASE_URL`, `CORS_ORIGINS` | Untuk frontend dan backend yang memakai origin terpisah. Biarkan `VITE_API_BASE_URL` kosong untuk menggunakan proxy Vite lokal. `VITE_API_BASE_URL` berisi URL HTTP Flask. |
+
+Contoh pola URL database dengan placeholder:
+
+```env
+DATABASE_URL=postgresql://<username>:<password>@<neon-pooler-host>/<database>?sslmode=require
+```
+
+Pada database baru, maintainer menerapkan migrasi yang diperlukan sebelum tim mengakses aplikasi. Rujuk [panduan Neon](docs/IMPLEMENTATION.md#database-bersama-di-neon) dan [skema database](docs/README_FS_DATABASE.md). Jalankan Flask dan Vite di terminal terpisah.
 
 ```powershell
 .venv/Scripts/python api.py
@@ -27,15 +65,15 @@ Jalankan API pada terminal pertama lalu jalankan Vite pada terminal kedua.
 npm.cmd run dev
 ```
 
-Buka alamat yang dicetak Vite. Untuk memastikan koneksi dan skema siap, cek bahwa `database` bernilai `ready` di [health check lokal](http://127.0.0.1:8000/api/v1/health). Saat `database` bernilai `unavailable`, cek apakah `.env` sudah diisi, Flask sudah dimulai ulang, dan maintainer sudah menjalankan migrasi.
+Buka alamat yang dicetak Vite. Cek `database: ready` di [health check Flask](http://127.0.0.1:8000/api/v1/health). Build frontend menggunakan `npm run build`. Pada Linux atau macOS, gunakan `python3 -m venv .venv`, interpreter `.venv/bin/python`, dan perintah `npm`.
 
-## Alur pencatatan
+## Alur data
 
-- Pesanan mengurangi stok aktual satu kali. Rekap penjualan dihitung dari pesanan dengan harga per ekor, sedangkan bobot tercatat dalam kilogram. Sisa stok estimasi di dashboard masih memakai asumsi paket model.
-- **Lihat Pesanan Hari Ini** menampilkan pesanan siklus dan hari aktif berdasarkan tanggal Asia/Jakarta. **Input Hari Ini Selesai** mengunci hari dan memungkinkan pencatatan berikutnya. Hari yang ditutup tanpa pesanan dicatat sebagai penjualan nol. Penutupan siklus tersedia setelah hari ketiga.
-- PostgreSQL menyimpan susut aktual berdasarkan berat dan kematian aktual berdasarkan berat serta ekor melalui REST API. Pengurangan stok aktual memakai jumlah yang dicatat.
-- Riwayat tersedia setelah refresh. **Ekspor Excel** mengunduh riwayat sesuai filter, dan ikon unduh pada kolom **Aksi** mengunduh siklus yang dipilih. Integrasi tetap bisa meminta CSV melalui `POST /api/v1/history/export/csv` dengan JSON `{"sale_ids": [...]}` yang berisi ID penjualan dari respons dashboard.
-- Grafik historis memakai `dashboard/dash/data/dataset_harian_bersih.csv` dan `pembelian_bersih.csv`. Filter menampilkan potongan 7, 14 atau 30 hari terakhir dari dataset, serta pekan yang bersesuaian dengan jumlah tersebut.
+Pesanan mengurangi stok tercatat dan menjadi dasar rekap penjualan. Harga transaksi dicatat per ekor dan bobot dalam kilogram. **Selesai Input Hari Ini** mengunci hari dan membuka hari berikutnya bila masih dalam siklus. Penutupan siklus tersedia setelah Hari 3 selesai. Data historis grafik terpisah dari transaksi aktif. Lihat [panduan penggunaan](docs/README_FS_UI_UX.md).
+
+Ekspor Excel menggunakan filter riwayat atau siklus yang dipilih. Integrasi dapat mengunduh CSV melalui `POST /api/v1/history/export/csv` dengan `sale_ids` dari dashboard. Rincian ada di [kontrak REST API](docs/README_FS_REST_API.md).
+
+AI Business Advisor mengambil konteks usaha melalui backend. Gemini digunakan untuk analisis dan saran, sedangkan alur panduan yang telah dikenal bisa dijawab dari basis panduan internal. Riwayat kembali saat sesi browser yang sama membuka aplikasi. Lihat [integrasi AI Business Advisor](docs/README_FS_INTEGRASI_GENAI.md).
 
 ## Model
 
@@ -57,7 +95,35 @@ py train_models.py
 Skrip ekspor membuat `data/dataset_dummy_harian.csv`; model profit tetap memakai artefak terpilih
 Hari 1–3 di `dashboard/dash/models/`.
 
-Grafik data riil dan transaksi PostgreSQL tetap menampilkan catatan operasional, terpisah dari
-data simulasi yang dipakai untuk prediksi.
+Prediksi operasional memakai input pencatatan siklus. Dataset simulasi dipakai untuk melatih model.
 
-Lihat [kontrak model tim](README_integrasi.md), [skema dan API](docs/IMPLEMENTATION.md), [checklist ASAH](docs/FULLSTACK_CHECKLIST.md) dan [laporan QA](docs/FINAL_REPORT.md).
+## Struktur repository
+
+| Lokasi | Fungsi |
+|---|---|
+| `src/` | Dashboard, riwayat, grafik, dan AI Business Advisor pada frontend React |
+| `api.py`, `operations.py`, `schemas.py`, `data_contract.py` | REST API, transaksi, validasi, dan kontrak data |
+| `chatbot.py`, `chat_history.py`, `advisor_guides.py` | Analisis, panduan, dan penyimpanan percakapan |
+| `migrations/` | Skema operasional, arsip dan riwayat percakapan |
+| `dashboard/dash/` | Paket model, sumber historis, dan dashboard tim Data Science |
+| `tests/` | Pengujian otomatis |
+| `docs/` | Dokumentasi teknis dan evaluasi |
+| `evaluasi/fullstack/` | Bukti visual dan diagram Full-Stack |
+
+## Dokumentasi
+
+- [Tech Checklist Full-Stack](docs/README_FS_TECH_CHECKLIST.md)
+- [UI/UX dan panduan penggunaan](docs/README_FS_UI_UX.md)
+- [Responsive design](docs/README_FS_RESPONSIVE.md)
+- [Arsitektur dan diagram integrasi](docs/README_FS_ARSITEKTUR.md)
+- [Database dan ERD](docs/README_FS_DATABASE.md)
+- [REST API, validasi, dan kontrak](docs/README_FS_REST_API.md)
+- [Pengujian Full-Stack](docs/README_FS_PENGUJIAN.md)
+- [Integrasi Data Science](docs/README_FS_INTEGRASI_DS.md) dan [kontrak model tim](README_integrasi.md)
+- [Integrasi Gen AI](docs/README_FS_INTEGRASI_GENAI.md)
+- [Git dan GitHub](docs/README_FS_VERSION_CONTROL.md)
+- [Catatan skema dan implementasi](docs/IMPLEMENTATION.md), [checklist sebelumnya](docs/FULLSTACK_CHECKLIST.md), dan [laporan QA sebelumnya](docs/FINAL_REPORT.md)
+
+## Status deployment
+
+Frontend dan backend diverifikasi dalam lingkungan pengembangan. URL aplikasi publik belum tersedia dalam dokumentasi. Neon PostgreSQL digunakan sebagai database cloud.

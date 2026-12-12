@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1110" height="550" viewBox="0 0 1110 550" role="img" aria-label="Arsitektur Sistem APM">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs>
+<rect width="1110" height="550" fill="white"/>
+<text x="555.0" y="42" text-anchor="middle" font-family="sans-serif" font-size="27" font-weight="bold">Arsitektur Sistem APM</text>
+<polyline points="203,252 260,252" fill="none" stroke="black" stroke-width="1.6" marker-end="url(#a)"/>
+<polyline points="480,240 540,240" fill="none" stroke="black" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="489" y="230" font-family="sans-serif" font-size="13">Request</text>
+<polyline points="540,269 480,269" fill="none" stroke="black" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="482" y="289" font-family="sans-serif" font-size="13">Response</text>
+<polyline points="760,218 799,218 799,108 840,108" fill="none" stroke="black" stroke-width="1.6" marker-end="url(#a)"/>
+<polyline points="760,240 820,240 820,209 840,209" fill="none" stroke="black" stroke-width="1.6" marker-end="url(#a)"/>
+<polyline points="760,266 820,266 820,311 840,311" fill="none" stroke="black" stroke-width="1.6" marker-end="url(#a)"/>
+<polyline points="760,288 799,288 799,413 840,413" fill="none" stroke="black" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="25" y="215" width="178" height="74" rx="0" fill="white" stroke="black" stroke-width="1.4"/>
+<text x="114.0" y="257.0" font-family="sans-serif" font-size="15" font-weight="bold" text-anchor="middle">Pengelola UMKM</text>
+<rect x="260" y="204" width="220" height="96" rx="0" fill="white" stroke="black" stroke-width="1.4"/>
+<text x="370.0" y="247.0" font-family="sans-serif" font-size="15" font-weight="bold" text-anchor="middle">Browser</text>
+<text x="370.0" y="267.0" font-family="sans-serif" font-size="15" text-anchor="middle">React · Vite · Fetch</text>
+<rect x="540" y="204" width="220" height="96" rx="0" fill="white" stroke="black" stroke-width="1.4"/>
+<text x="650.0" y="247.0" font-family="sans-serif" font-size="15" font-weight="bold" text-anchor="middle">Flask · REST API</text>
+<text x="650.0" y="267.0" font-family="sans-serif" font-size="15" text-anchor="middle">Pydantic · Waitress</text>
+<rect x="840" y="75" width="240" height="66" rx="0" fill="white" stroke="black" stroke-width="1.4"/>
+<text x="960.0" y="103.0" font-family="sans-serif" font-size="15" font-weight="bold" text-anchor="middle">Neon PostgreSQL</text>
+<text x="960.0" y="123.0" font-family="sans-serif" font-size="15" text-anchor="middle">Operasional dan percakapan</text>
+<rect x="840" y="176" width="240" height="66" rx="0" fill="white" stroke="black" stroke-width="1.4"/>
+<text x="960.0" y="204.0" font-family="sans-serif" font-size="15" font-weight="bold" text-anchor="middle">Model prediksi</text>
+<text x="960.0" y="224.0" font-family="sans-serif" font-size="15" text-anchor="middle">Artefak joblib</text>
+<rect x="840" y="278" width="240" height="66" rx="0" fill="white" stroke="black" stroke-width="1.4"/>
+<text x="960.0" y="306.0" font-family="sans-serif" font-size="15" font-weight="bold" text-anchor="middle">Sumber historis</text>
+<text x="960.0" y="326.0" font-family="sans-serif" font-size="15" text-anchor="middle">CSV proyek</text>
+<rect x="840" y="380" width="240" height="66" rx="0" fill="white" stroke="black" stroke-width="1.4"/>
+<text x="960.0" y="408.0" font-family="sans-serif" font-size="15" font-weight="bold" text-anchor="middle">Gemini API</text>
+<text x="960.0" y="428.0" font-family="sans-serif" font-size="15" text-anchor="middle">Analisis dan saran usaha</text>
+<text x="25" y="505" font-family="sans-serif" font-size="14">Flask membaca dan menulis data melalui Neon, membaca model dan CSV, serta mengirim permintaan ke Gemini sesuai fitur.</text>
+</svg>

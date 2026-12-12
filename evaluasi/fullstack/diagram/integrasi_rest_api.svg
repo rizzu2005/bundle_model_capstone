@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="550" viewBox="0 0 1120 550" role="img" aria-label="Alur Request dan Response API">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs>
+<rect width="1120" height="550" fill="white"/>
+<text x="560.0" y="42" text-anchor="middle" font-family="sans-serif" font-size="27" font-weight="bold">Alur Request dan Response API</text>
+<polyline points="230,133 270,133" fill="none" stroke="black" stroke-width="1.6" marker-end="url(#a)"/>
+<polyline points="510,133 555,133" fill="none" stroke="black" stroke-width="1.6" marker-end="url(#a)"/>
+<polyline points="775,108 875,108" fill="none" stroke="black" stroke-width="1.6" marker-end="url(#a)"/>
+<polyline points="775,135 824,135 824,212 875,212" fill="none" stroke="black" stroke-width="1.6" marker-end="url(#a)"/>
+<polyline points="775,160 802,160 802,318 875,318" fill="none" stroke="black" stroke-width="1.6" marker-end="url(#a)"/>
+<polyline points="1085,108 1101,108 1101,423 775,423" fill="none" stroke="black" stroke-width="1.6" marker-end="url(#a)"/>
+<polyline points="1085,212 1101,212" fill="none" stroke="black" stroke-width="1.6"/>
+<polyline points="1085,318 1101,318" fill="none" stroke="black" stroke-width="1.6"/>
+<polyline points="390,171 390,246 600,246 600,385" fill="none" stroke="black" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="397" y="236" font-family="sans-serif" font-size="13">Gagal validasi</text>
+<polyline points="670,171 670,385" fill="none" stroke="black" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="680" y="272" font-family="sans-serif" font-size="13">Rute mandiri</text>
+<polyline points="550,423 490,423" fill="none" stroke="black" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="25" y="96" width="205" height="75" rx="0" fill="white" stroke="black" stroke-width="1.4"/>
+<text x="127.5" y="128.5" font-family="sans-serif" font-size="15" font-weight="bold" text-anchor="middle">Aksi pengguna</text>
+<text x="127.5" y="148.5" font-family="sans-serif" font-size="15" text-anchor="middle">React / Fetch</text>
+<rect x="270" y="96" width="240" height="75" rx="0" fill="white" stroke="black" stroke-width="1.4"/>
+<text x="390.0" y="128.5" font-family="sans-serif" font-size="15" font-weight="bold" text-anchor="middle">Flask menerima request</text>
+<text x="390.0" y="148.5" font-family="sans-serif" font-size="15" text-anchor="middle">Pydantic saat ada payload</text>
+<rect x="555" y="96" width="220" height="75" rx="0" fill="white" stroke="black" stroke-width="1.4"/>
+<text x="665.0" y="128.5" font-family="sans-serif" font-size="15" font-weight="bold" text-anchor="middle">Jalankan handler rute</text>
+<text x="665.0" y="148.5" font-family="sans-serif" font-size="15" text-anchor="middle">Berdasarkan jenis aksi</text>
+<rect x="875" y="80" width="210" height="55" rx="0" fill="white" stroke="black" stroke-width="1.4"/>
+<text x="980.0" y="102.5" font-family="sans-serif" font-size="15" font-weight="bold" text-anchor="middle">Neon PostgreSQL</text>
+<text x="980.0" y="122.5" font-family="sans-serif" font-size="15" text-anchor="middle">Pencatatan / baca riwayat</text>
+<rect x="875" y="185" width="210" height="55" rx="0" fill="white" stroke="black" stroke-width="1.4"/>
+<text x="980.0" y="207.5" font-family="sans-serif" font-size="15" font-weight="bold" text-anchor="middle">Artefak model / CSV</text>
+<text x="980.0" y="227.5" font-family="sans-serif" font-size="15" text-anchor="middle">Prediksi / grafik</text>
+<rect x="875" y="290" width="210" height="55" rx="0" fill="white" stroke="black" stroke-width="1.4"/>
+<text x="980.0" y="312.5" font-family="sans-serif" font-size="15" font-weight="bold" text-anchor="middle">Gemini API</text>
+<text x="980.0" y="332.5" font-family="sans-serif" font-size="15" text-anchor="middle">Jika diperlukan chatbot</text>
+<rect x="550" y="385" width="225" height="75" rx="0" fill="white" stroke="black" stroke-width="1.4"/>
+<text x="662.5" y="417.5" font-family="sans-serif" font-size="15" font-weight="bold" text-anchor="middle">HTTP response</text>
+<text x="662.5" y="437.5" font-family="sans-serif" font-size="15" text-anchor="middle">JSON, file, atau error</text>
+<rect x="245" y="385" width="245" height="75" rx="0" fill="white" stroke="black" stroke-width="1.4"/>
+<text x="367.5" y="417.5" font-family="sans-serif" font-size="15" font-weight="bold" text-anchor="middle">React memperbarui UI</text>
+<text x="367.5" y="437.5" font-family="sans-serif" font-size="15" text-anchor="middle">Loading, hasil, atau pesan</text>
+<text x="27" y="510" font-family="sans-serif" font-size="14">Percabangan dapat dikombinasikan. Ekspor membaca data lalu mengembalikan file. Panduan aplikasi dapat dijawab dari panduan internal.</text>
+</svg>

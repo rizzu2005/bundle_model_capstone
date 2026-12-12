@@ -11,6 +11,7 @@ from gemini_service import (
     GeminiConfigurationError,
     GeminiEmptyResponseError,
     GeminiInputError,
+    GeminiRateLimitError,
     GeminiService,
     GeminiTimeoutError,
     REQUEST_TIMEOUT_MS,
@@ -114,6 +115,18 @@ class GeminiServiceTest(unittest.TestCase):
 
         with self.assertRaises(GeminiEmptyResponseError):
             service.generate_reply("Pertanyaan uji?", system_instruction="Jawab singkat.")
+
+    def test_maps_rate_limit_without_exposing_provider_details(self):
+        provider_error = errors.APIError(
+            code=429,
+            response_json={"error": {"message": "private quota detail"}},
+        )
+        factory, _client = self.make_client(error=provider_error)
+        with self.assertRaises(GeminiRateLimitError) as raised:
+            GeminiService(client_factory=factory).generate_reply(
+                "Pertanyaan uji?", system_instruction="Jawab singkat."
+            )
+        self.assertNotIn("private quota detail", str(raised.exception))
 
 
 if __name__ == "__main__":
