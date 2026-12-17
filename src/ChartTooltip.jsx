@@ -75,4 +75,3 @@ export default function ChartTooltip({ heading, source, label, value, format, x,
     <span>{label}: {format(value)}</span>
   </div>;
 }
-

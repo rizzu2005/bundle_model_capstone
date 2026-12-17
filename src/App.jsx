@@ -5,7 +5,7 @@ import HistoricalChart, { historicalTimeAxis } from "./HistoricalChart.jsx";
 import ChartTooltip, { nearestChartPoint } from "./ChartTooltip.jsx";
 import { chartHistory } from "./chartHistory";
 import { predictionAppearance } from "./predictionAppearance";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowDown,
@@ -241,7 +241,7 @@ function App({ onLogout, loggingOut, logoutError }) {
   const [lossDraft, setLossDraft] = useState({ shrinkage: "", mortality: "" });
   const [confirmedZeroLoss, setConfirmedZeroLoss] = useState(null);
   const [analyticsPeriod, setAnalyticsPeriod] = useState("all");
-  const [analyticsSource, setAnalyticsSource] = useState("combined");
+  const focusOrdersClose = useCallback((button) => button?.focus({ preventScroll: true }), []);
   const [cycleDraft, setCycleDraft] = useState(saved.cycle);
   const [orderDraft, setOrderDraft] = useState({
     quantity: "",
@@ -368,6 +368,10 @@ function App({ onLogout, loggingOut, logoutError }) {
     : Math.round(draftBirds * kgPerEkor * 1000) / 1000;
   const draftBuyPrice = draftStockKg > 0 ? Number(cycleDraft.totalCapital) / draftStockKg : 0;
   const cycleOrders = (saved.orders || []).filter((order) => order.type === "customer" && order.cycleId === saved.cycle.id);
+  // The dashboard endpoint already returns orders newest first.
+  const modalOrders = saved.cycle.id ? cycleOrders.filter((order) => order.day >= 1 && order.day <= saved.currentDay) : [];
+  const modalBirdCount = modalOrders.reduce((sum, order) => sum + order.quantity, 0);
+  const modalOrderKg = modalOrders.reduce((sum, order) => sum + order.totalKg, 0);
   const soldBirdCount = cycleOrders.length
     ? cycleOrders.reduce((sum, order) => sum + order.quantity, 0)
     : Math.round(saleKg / kgPerEkor);
@@ -430,8 +434,8 @@ function App({ onLogout, loggingOut, logoutError }) {
 
   const activeAnalytics = analyticsPeriod === "active";
   const historyCharts = useMemo(() => activeAnalytics ? null : chartHistory(
-    analytics?.daily ?? [], saved, analyticsSource, analyticsPeriod
-  ), [activeAnalytics, analytics, saved, analyticsSource, analyticsPeriod]);
+    analytics?.daily ?? [], saved, "combined", analyticsPeriod
+  ), [activeAnalytics, analytics, saved, analyticsPeriod]);
   const historyAxis = historyCharts && historicalTimeAxis(historyCharts.daily, analyticsPeriod);
   let stockKg = Number(saved.cycle.totalKg || 0);
   const activeDays = [1, 2, 3].map((day) => {
@@ -967,19 +971,14 @@ function App({ onLogout, loggingOut, logoutError }) {
 
               <section className="analytics-section">
                 <div className="analytics-title-row"><div><h2>Grafik &amp; Analisis Siklus</h2></div>
-                  <div className="analytics-filters">
-                    {!activeAnalytics && <select className="analytics-period" aria-label="Sumber grafik historis" value={analyticsSource} onChange={(event) => setAnalyticsSource(event.target.value)}>
-                      <option value="combined">Kedua sumber</option><option value="ds">Referensi historis</option><option value="app">Pencatatan aplikasi</option>
-                    </select>}
-                    <select className="analytics-period" aria-label="Periode grafik historis" value={analyticsPeriod} onChange={(event) => setAnalyticsPeriod(event.target.value)}><option value="all">Seluruh histori</option><option value="30">30 hari terakhir</option><option value="14">14 hari terakhir</option><option value="7">7 hari terakhir</option><option value="active">Siklus aktif</option></select>
-                  </div>
+                  <select className="analytics-period" aria-label="Periode grafik historis" value={analyticsPeriod} onChange={(event) => setAnalyticsPeriod(event.target.value)}><option value="all">Seluruh histori</option><option value="30">30 hari terakhir</option><option value="14">14 hari terakhir</option><option value="7">7 hari terakhir</option><option value="active">Siklus aktif</option></select>
                 </div>
                 {!activeAnalytics && analyticsError && <div className="analytics-error"><AlertTriangle size={15} />{analyticsError}</div>}
                 {activeAnalytics ? <div className="analytics-grid" key={saved.cycle.id}>
                   <LineChartPanel title="Penjualan siklus aktif" subtitle="Volume per hari · kg" data={activeDays} valueKey="sales_kg" label="Penjualan" format={(value) => formatKg(value, 3)} />
                   <LineChartPanel title="Omzet siklus aktif" subtitle="Pendapatan per hari · rupiah" data={activeDays} valueKey="revenue" label="Omzet" format={formatRupiah} />
                   <StockChartPanel title="Stok aktual dan penyesuaian" subtitle="Stok tercatat dan susut/mati aktual · kg" data={activeDays} />
-                </div> : <div className="analytics-grid" key={`${analyticsSource}:${analyticsPeriod}`}>
+                </div> : <div className="analytics-grid" key={analyticsPeriod}>
                   <HistoricalChart title="Pembelian vs penjualan per minggu (kg)" data={historyCharts.weekly} axis={historyAxis} series={[{ key: "purchases_kg", label: "Pembelian" }, { key: "sales_kg", label: "Penjualan" }]} format={(value) => formatKg(value, 3)} />
                   <HistoricalChart title="Harga jual vs harga beli (Rp/kg)" data={historyCharts.weekly} axis={historyAxis} series={[{ key: "sell_price", label: "Harga jual" }, { key: "buy_price", label: "Harga beli" }]} format={(value) => `${formatRupiah(value)}/kg`} />
                   <HistoricalChart wide title="Stok akhir dan kejadian susut/mati yang tercatat" data={historyCharts.daily} axis={historyAxis} series={[{ key: "stock_kg", label: "Stok akhir" }, { key: "losses", label: "Susut & mati" }]} format={(value) => formatKg(value, 3)} />
@@ -987,9 +986,8 @@ function App({ onLogout, loggingOut, logoutError }) {
                 <div className="analytics-disclaimer"><CircleHelp size={14} /><span>{activeAnalytics
                   ? "Grafik siklus aktif menggunakan transaksi yang tersimpan di PostgreSQL."
                   : <>
-                    {analyticsSource === "combined" && historyCharts.cutoff && `Referensi historis hingga ${formatDate(historyCharts.cutoff)}. Pencatatan aplikasi pada tanggal yang sama atau lebih awal tersedia melalui filter Pencatatan aplikasi. `}
-                    {analyticsSource !== "ds" && "Pembelian memakai berat dan modal awal siklus. Stok menunjukkan saldo siklus yang memiliki pencatatan pada tanggal tersebut. "}
-                    Filter hari dihitung dari tanggal terakhir yang tersedia pada sumber terpilih.
+                    {historyCharts.cutoff && `Grafik memakai referensi historis hingga ${formatDate(historyCharts.cutoff)} dan pencatatan aplikasi setelah tanggal tersebut. `}
+                    Pembelian memakai berat dan modal awal siklus. Stok menunjukkan saldo siklus yang memiliki pencatatan pada tanggal tersebut. Filter hari dihitung dari tanggal terakhir yang tersedia.
                   </>}</span></div>
               </section>
 
@@ -1081,7 +1079,7 @@ function App({ onLogout, loggingOut, logoutError }) {
 
       {page === "dashboard" && (
         <div className="daily-footer">
-          <button className="button button-outline" type="button" onClick={() => setShowOrdersModal(true)}><ClipboardList size={15} /> Lihat Pesanan Hari Ini</button>
+          <button className="button button-outline" type="button" onClick={() => setShowOrdersModal(true)}><ClipboardList size={15} /> Lihat Pesanan Siklus Ini</button>
           <button className="button button-green" type="button" onClick={() => setShowCompleteDay(true)}
             disabled={(Boolean(saved.cycle.id) && todayComplete) || busy || storageLoading || Boolean(storageError)}>
             <Check size={15} aria-hidden="true" /> Selesai Input Hari Ini
@@ -1161,21 +1159,22 @@ function App({ onLogout, loggingOut, logoutError }) {
         </Modal>
       )}
       {showOrdersModal && (
-        <Modal title="Pesanan Hari Ini" variant="today-orders"
+        <Modal title="Pesanan Siklus Ini" variant="today-orders"
           subtitle={`${saved.cycle.name} · ${nextDay ? `Hari ${nextDay}` : "Belum dimulai"}`}
-          headerAside={<span className="today-orders-count">{todayOrders.length.toLocaleString("id-ID")} Pesanan</span>}
+          headerAside={<span className="today-orders-count">{modalOrders.length.toLocaleString("id-ID")} Pesanan</span>}
           onClose={() => setShowOrdersModal(false)}>
           <dl className="today-orders-summary">
-            <div><dt>Total ayam terjual</dt><dd>{todayBirdCount.toLocaleString("id-ID")} ekor</dd></div>
-            <div><dt>Total berat</dt><dd>{formatKg(todaySaleKg, 3)}</dd></div>
+            <div><dt>Total ayam terjual</dt><dd>{modalBirdCount.toLocaleString("id-ID")} ekor</dd></div>
+            <div><dt>Total berat</dt><dd>{formatKg(modalOrderKg, 3)}</dd></div>
           </dl>
           <div className="today-orders-heading"><h3>Daftar Pesanan</h3><span>Terbaru</span></div>
-          {todayOrders.length ? (
+          {modalOrders.length ? (
             <div className="today-orders-list">
-              {todayOrders.map((order) => (
+              {modalOrders.map((order) => (
                 <div className="today-order-row" key={order.id}>
                   <div>
                     <strong>{order.customerName || "Pesanan tanpa nama"}</strong>
+                    <span>Hari {order.day} · {formatDate(order.date, shortDate)}</span>
                     <span>{order.quantity.toLocaleString("id-ID")} ekor · {formatWeight(order.weightPerBird)} · {formatRupiah(order.pricePerBird)}/ekor</span>
                   </div>
                   <strong>{formatRupiah(order.totalPrice)}</strong>
@@ -1184,7 +1183,7 @@ function App({ onLogout, loggingOut, logoutError }) {
             </div>
           ) : <p className="today-orders-empty">Belum ada pesanan.</p>}
           <div className="date-editor-actions">
-            <button className="button button-outline" type="button" onClick={() => setShowOrdersModal(false)} autoFocus>Tutup</button>
+            <button className="button button-outline" type="button" onClick={() => setShowOrdersModal(false)} ref={focusOrdersClose}>Tutup</button>
           </div>
         </Modal>
       )}

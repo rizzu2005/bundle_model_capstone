@@ -73,20 +73,22 @@
 .reviewer-access-feedback { min-height: 3rem; }
 .reviewer-access-card [role="alert"] { margin: 0; color: #922727; font-size: 13px; line-height: 1.2; }
 
-.reviewer-access-card .reviewer-access-submit {
+.reviewer-access-card .reviewer-access-submit.button-green {
   position: relative;
   min-height: 48px;
   margin-top: 6px;
   padding: 10px 16px;
   border-radius: 10px;
+  background: var(--green-950, #064b35);
+  border-color: var(--green-950, #064b35);
+  color: #fff;
+  opacity: 1;
   font: inherit;
   font-weight: 700;
   cursor: pointer;
 }
 
 .reviewer-access-card .reviewer-access-submit:disabled {
-  background: var(--apm-green, #087443);
-  opacity: 1;
   cursor: not-allowed;
 }
 
