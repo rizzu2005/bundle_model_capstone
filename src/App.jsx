@@ -2,7 +2,6 @@ import apmLogo from "./assets/logo-angga-putra-mandiri-sidebar.png";
 import { createOrderId, requestApi } from "./api";
 import Chatbot from "./Chatbot.jsx";
 import HistoricalChart, { historicalTimeAxis } from "./HistoricalChart.jsx";
-import ChartTooltip, { nearestChartPoint } from "./ChartTooltip.jsx";
 import { chartHistory } from "./chartHistory";
 import { predictionAppearance } from "./predictionAppearance";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -433,25 +432,11 @@ function App({ onLogout, loggingOut, logoutError }) {
   const filteredSales = history.flatMap((cycle) => cycle.sales);
 
   const activeAnalytics = analyticsPeriod === "active";
-  const historyCharts = useMemo(() => activeAnalytics ? null : chartHistory(
-    analytics?.daily ?? [], saved, "combined", analyticsPeriod
-  ), [activeAnalytics, analytics, saved, analyticsPeriod]);
-  const historyAxis = historyCharts && historicalTimeAxis(historyCharts.daily, analyticsPeriod);
-  let stockKg = Number(saved.cycle.totalKg || 0);
-  const activeDays = [1, 2, 3].map((day) => {
-    const orders = saved.cycle.id ? cycleOrders.filter((order) => order.day === day) : [];
-    const losses = saved.cycle.id ? cycleLosses.filter((loss) => loss.day === day) : [];
-    const soldKg = orders.reduce((sum, order) => sum + order.totalKg, 0);
-    const lossKg = losses.reduce((sum, loss) => sum + loss.kg, 0);
-    stockKg -= soldKg + lossKg;
-    return {
-      day,
-      sales_kg: orders.length ? soldKg : null,
-      revenue: orders.length ? orders.reduce((sum, order) => sum + order.totalPrice, 0) : null,
-      stock_kg: orders.length || losses.length ? Math.max(0, stockKg) : null,
-      loss_kg: losses.length ? lossKg : null,
-    };
-  });
+  const historyCharts = useMemo(() => activeAnalytics
+    ? chartHistory([], { ...saved, cycles: saved.cycle.id ? [saved.cycle] : [] }, "app", "all")
+    : chartHistory(analytics?.daily ?? [], saved, "combined", analyticsPeriod),
+  [activeAnalytics, analytics, saved, analyticsPeriod]);
+  const historyAxis = historicalTimeAxis(historyCharts.daily, analyticsPeriod);
 
   async function updateOperations(task) {
     if (mutation.current || storageLoading || storageError) return;
@@ -974,15 +959,11 @@ function App({ onLogout, loggingOut, logoutError }) {
                   <select className="analytics-period" aria-label="Periode grafik historis" value={analyticsPeriod} onChange={(event) => setAnalyticsPeriod(event.target.value)}><option value="all">Seluruh histori</option><option value="30">30 hari terakhir</option><option value="14">14 hari terakhir</option><option value="7">7 hari terakhir</option><option value="active">Siklus aktif</option></select>
                 </div>
                 {!activeAnalytics && analyticsError && <div className="analytics-error"><AlertTriangle size={15} />{analyticsError}</div>}
-                {activeAnalytics ? <div className="analytics-grid" key={saved.cycle.id}>
-                  <LineChartPanel title="Penjualan siklus aktif" subtitle="Volume per hari · kg" data={activeDays} valueKey="sales_kg" label="Penjualan" format={(value) => formatKg(value, 3)} />
-                  <LineChartPanel title="Omzet siklus aktif" subtitle="Pendapatan per hari · rupiah" data={activeDays} valueKey="revenue" label="Omzet" format={formatRupiah} />
-                  <StockChartPanel title="Stok aktual dan penyesuaian" subtitle="Stok tercatat dan susut/mati aktual · kg" data={activeDays} />
-                </div> : <div className="analytics-grid" key={analyticsPeriod}>
+                <div className="analytics-grid" key={activeAnalytics ? `active:${saved.cycle.id}` : analyticsPeriod}>
                   <HistoricalChart title="Pembelian vs penjualan per minggu (kg)" data={historyCharts.weekly} axis={historyAxis} series={[{ key: "purchases_kg", label: "Pembelian" }, { key: "sales_kg", label: "Penjualan" }]} format={(value) => formatKg(value, 3)} />
                   <HistoricalChart title="Harga jual vs harga beli (Rp/kg)" data={historyCharts.weekly} axis={historyAxis} series={[{ key: "sell_price", label: "Harga jual" }, { key: "buy_price", label: "Harga beli" }]} format={(value) => `${formatRupiah(value)}/kg`} />
                   <HistoricalChart wide title="Stok akhir dan kejadian susut/mati yang tercatat" data={historyCharts.daily} axis={historyAxis} series={[{ key: "stock_kg", label: "Stok akhir" }, { key: "losses", label: "Susut & mati" }]} format={(value) => formatKg(value, 3)} />
-                </div>}
+                </div>
                 <div className="analytics-disclaimer"><CircleHelp size={14} /><span>{activeAnalytics
                   ? "Grafik siklus aktif menggunakan transaksi yang tersimpan di PostgreSQL."
                   : <>
@@ -1286,129 +1267,6 @@ function App({ onLogout, loggingOut, logoutError }) {
       {(storageLoading || busy) && <div className="loading-indicator" role="status"><span className="spinner" />{predictionLoading ? "Memperbarui estimasi..." : storageLoading ? "Memuat pencatatan..." : "Menyimpan pencatatan..."}</div>}
     </div>
   );
-}
-
-function LineChartPanel({ title, subtitle, data, valueKey, label, format }) {
-  const plot = useRef(null);
-  const [width, setWidth] = useState(320);
-  const [selection, setSelection] = useState(null);
-  const selectedDay = selection?.day;
-  useLayoutEffect(() => {
-    const observer = new ResizeObserver(([entry]) => setWidth(Math.max(1, entry.contentRect.width)));
-    observer.observe(plot.current);
-    return () => observer.disconnect();
-  }, []);
-
-  const height = 142;
-  const left = 58;
-  const right = Math.max(left, width - 24);
-  const top = 12;
-  const bottom = height - 23;
-  const points = data.filter((item) => item[valueKey] !== null);
-  const max = Math.max(1, ...points.map((item) => item[valueKey])) * 1.15;
-  const x = (day) => left + (day - 1) * (right - left) / 2;
-  const y = (value) => bottom - value / max * (bottom - top);
-  const path = points.map((item, index) =>
-    `${item.day === points[index - 1]?.day + 1 ? "L" : "M"}${x(item.day)},${y(item[valueKey])}`
-  ).join(" ");
-  const current = points.find((item) => item.day === selectedDay);
-  const latest = points.at(-1);
-  const axisFormat = new Intl.NumberFormat("id-ID", { notation: "compact", maximumFractionDigits: 1 });
-
-  function selectPoint(event) {
-    const positions = points.map((point) => ({ day: point.day, x: x(point.day), y: y(point[valueKey]) }));
-    const point = nearestChartPoint(event, positions);
-    setSelection(point ? { day: point.day, pointer: { x: event.clientX, y: event.clientY } } : null);
-  }
-
-  return <section className="panel chart-panel">
-    <div className="chart-heading"><div><h3>{title}</h3><p>{subtitle}</p></div><div className="chart-legend"><span><i className="legend-dot green" />{label}</span></div></div>
-    <div className="chart-canvas active-chart-canvas" ref={plot}>
-      <svg viewBox={`0 0 ${width} ${height}`} role="group" aria-label={title}
-        onPointerMove={(event) => { if (event.pointerType === "mouse") selectPoint(event); }}
-        onPointerLeave={(event) => { if (event.pointerType === "mouse") setSelection(null); }}
-        onClick={selectPoint} onKeyDown={(event) => { if (event.key === "Escape") setSelection(null); }}>
-        {[0, 1, 2, 3].map((index) => {
-          const tick = max * index / 3;
-          return <g key={index}>
-            <line className="chart-grid-line" x1={left} x2={right} y1={y(tick)} y2={y(tick)} />
-            {latest && <text className="chart-axis-label" x="0" y={y(tick)} dy=".35em">{valueKey === "revenue" ? `Rp ${axisFormat.format(tick)}` : `${axisFormat.format(tick)} kg`}</text>}
-          </g>;
-        })}
-        {latest && <path d={path} className="chart-line green-line" />}
-        {points.map((item) => {
-          const description = `Hari ${item.day}: ${format(item[valueKey])}`;
-          return <circle key={item.day} className="chart-point green-point" cx={x(item.day)} cy={y(item[valueKey])} r={selectedDay === item.day ? 6 : 4}
-            tabIndex={0} aria-label={description} onFocus={() => setSelection({ day: item.day })}
-            onBlur={() => setSelection(null)} />;
-        })}
-        {data.map(({ day }) => <text key={day} className="chart-axis-label" x={x(day)} y={height - 4} textAnchor="middle">Hari {day}</text>)}
-      </svg>
-      {current && <ChartTooltip heading={`Hari ${current.day}`} source="Pencatatan aplikasi"
-        label={label} value={current[valueKey]} format={format}
-        x={x(current.day)} y={y(current[valueKey])} pointer={selection.pointer} />}
-      {!latest && <div className="active-chart-empty"><ChartEmpty /></div>}
-    </div>
-    {latest && <div className="chart-latest"><span>{current ? `Hari ${current.day}` : "Data terbaru"}</span><strong>{format((current ?? latest)[valueKey])}</strong></div>}
-  </section>;
-}
-
-function StockChartPanel({ title, subtitle, data }) {
-  const [selection, setSelection] = useState(null);
-  const selectedDay = selection?.day;
-  const hasData = data.some((item) => item.stock_kg !== null);
-  const current = data.find((item) => item.day === selectedDay && item.stock_kg !== null);
-  const max = Math.max(1, ...data.flatMap((item) => [item.stock_kg ?? 0, item.loss_kg ?? 0]));
-  const describe = (item) => `Hari ${item.day}: stok ${formatKg(item.stock_kg, 3)}, ${item.loss_kg === null ? "susut/mati belum dicatat" : `susut/mati ${formatKg(item.loss_kg, 3)}`}`;
-  function selectBar(event, day) {
-    const pointer = event.type === "focus" || (event.type === "click" && event.detail === 0)
-      ? undefined : { x: event.clientX, y: event.clientY };
-    let anchorElement = event.currentTarget.firstElementChild;
-    if (pointer) {
-      let nearest = Infinity;
-      for (const bar of event.currentTarget.children) {
-        const rect = bar.getBoundingClientRect();
-        const distance = Math.hypot(
-          Math.max(rect.left - pointer.x, pointer.x - rect.right, 0),
-          Math.max(rect.top - pointer.y, pointer.y - rect.bottom, 0),
-        );
-        if (distance < nearest) {
-          nearest = distance;
-          anchorElement = bar;
-        }
-      }
-    }
-    setSelection({ day, key: anchorElement.dataset.indicator, anchorElement, pointer });
-  }
-  return <section className="panel chart-panel">
-    <div className="chart-heading"><div><h3>{title}</h3><p>{subtitle}</p></div><div className="chart-legend"><span><i className="legend-dot blue" />Stok</span><span><i className="legend-dot amber" />Penyesuaian</span></div></div>
-    <div className="stock-chart">
-      <div className="stock-bars">{data.map((item) => item.stock_kg === null
-        ? <div className="stock-bar-column" key={item.day} aria-hidden="true" />
-        : <button type="button" className="stock-bar-column" key={item.day} aria-label={describe(item)}
-            onPointerMove={(event) => { if (event.pointerType === "mouse") selectBar(event, item.day); }}
-            onPointerLeave={(event) => { if (event.pointerType === "mouse") setSelection(null); }}
-            onFocus={(event) => selectBar(event, item.day)} onBlur={() => setSelection(null)} onClick={(event) => selectBar(event, item.day)}
-            onKeyDown={(event) => { if (event.key === "Escape") setSelection(null); }}>
-            <span className="stock-bar-value" data-indicator="stock_kg" data-highlighted={selectedDay === item.day && selection.key === "stock_kg"}
-              style={{ height: `${item.stock_kg / max * 100}%` }} />
-            {item.loss_kg !== null && <span className="loss-bar-value" data-indicator="loss_kg" data-highlighted={selectedDay === item.day && selection.key === "loss_kg"}
-              style={{ height: `${item.loss_kg / max * 100}%` }} />}
-          </button>)}
-        {!hasData && <div className="active-chart-empty"><ChartEmpty /></div>}
-        {current && Number.isFinite(current[selection.key]) && <ChartTooltip heading={`Hari ${current.day}`} source="Pencatatan aplikasi"
-          label={selection.key === "stock_kg" ? "Stok" : "Susut & mati"} value={current[selection.key]}
-          format={(value) => formatKg(value, 3)}
-          anchorElement={selection.anchorElement} pointer={selection.pointer} />}
-      </div>
-      <div className="stock-axis-labels">{data.map(({ day }) => <span key={day}>Hari {day}</span>)}</div>
-    </div>
-    {current && <div className="chart-latest"><span>{describe(current)}</span></div>}
-  </section>;
-}
-
-function ChartEmpty() {
-  return <div className="chart-empty"><BarChart3 size={22} /><span>Data analisis belum tersedia.</span></div>;
 }
 
 function StatusCard({ icon: Icon, label, value, detail, badge, tone = "", fitCurrency = false, predictionTone }) {

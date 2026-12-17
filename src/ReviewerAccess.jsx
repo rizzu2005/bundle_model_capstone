@@ -151,6 +151,7 @@ export default function ReviewerAccess({ children }) {
         <h1 id="reviewer-access-title">Selamat Datang</h1>
         <p>Masukkan kode akses untuk membuka aplikasi Angga Putra Mandiri.</p>
         <form onSubmit={unlock}>
+          <input type="text" name="username" autoComplete="username" defaultValue="Kode Reviewer" style={{ display: "none" }} />
           <label htmlFor="reviewer-code">Kode Akses</label>
           <div className="reviewer-access-field">
             <input id="reviewer-code" name="access-code" type={showCode ? "text" : "password"}

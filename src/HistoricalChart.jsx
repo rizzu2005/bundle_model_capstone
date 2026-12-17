@@ -12,6 +12,12 @@ export function historicalTimeAxis(daily, period) {
   const first = new Date(daily[0].date);
   const last = new Date(daily.at(-1).date);
 
+  if (period === "active") {
+    const start = first.getTime();
+    const end = last.getTime();
+    return start === end ? { start: start - dayMs / 2, end: end + dayMs / 2 } : { start, end };
+  }
+
   if (period === "all") {
     return {
       start: Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), 1),
