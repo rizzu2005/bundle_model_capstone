@@ -18,6 +18,31 @@ Lingkungan tim menggunakan database `neondb` pada branch Neon `development`. Fla
 
 ![ERD Database APM](../evaluasi/fullstack/diagram/erd_database_apm.svg)
 
-ERD mengikuti tipe data dan constraint pada [operasional](../migrations/001_operations.sql), [impor](../migrations/002_legacy_import.sql), [total susut](../migrations/003_loss_totals.sql), [arsip](../migrations/004_archive_cycles.sql), dan [chat](../migrations/005_chat_history.sql). Jenis numerik bobot dikoreksi menjadi `numeric(5,3)` untuk kelas daftar harga dan bobot per ekor pada pesanan, serta `numeric(14,3)` untuk stok dan kehilangan. Harga per ekor memakai `numeric(12,2)`, modal memakai `numeric(18,2)`. Tabel chatbot berelasi satu ke banyak melalui `session_hash`. Relasi ke siklus dapat hadir sebagai metadata dalam isi balasan.
+## Hasil audit skema
 
-![Daftar tabel dan view pada Neon development dengan informasi akun dan hash sesi disamarkan](../evaluasi/fullstack/database/neon_daftar_tabel_disamarkan.png)
+Audit membandingkan katalog database Neon yang dikonfigurasi proyek dalam transaksi baca-saja dengan [operasional](../migrations/001_operations.sql), [impor](../migrations/002_legacy_import.sql), [total susut](../migrations/003_loss_totals.sql), [arsip](../migrations/004_archive_cycles.sql), dan [chat](../migrations/005_chat_history.sql). Screenshot Neon mendokumentasikan daftar objek pada branch `development`. Pembacaan katalog mengembalikan ID branch, sedangkan nama branch diambil dari screenshot.
+
+Nama kolom dan seluruh tipe data dicantumkan di ERD. Pada 10 tabel, semua kolom wajib (`NOT NULL`) kecuali yang disebutkan pada kolom **Boleh NULL**. Default eksplisit dan identity dicantumkan di bawah. UUID pada tabel tidak memiliki default generator di database.
+
+| Tabel | Boleh NULL | Default atau identity | CHECK, UNIQUE, dan indeks tambahan |
+|---|---|---|---|
+| `chat_sessions` | — | `revision = 0` | — |
+| `chat_turns` | `presentation` | `created_at = now()` | UNIQUE `(session_hash, request_id)`. |
+| `cycle_days` | `completed_at` | — | `day` antara 1 dan 3. Satu siklus dapat memiliki 0–3 baris hari. |
+| `cycles` | `finished_at`, `archived_at` | `id GENERATED ALWAYS AS IDENTITY`, `current_day = 1`, `created_at = now()` | `stock_kg`, `birds`, dan `capital` positif. `current_day` antara 1 dan 3. UNIQUE `name`. Indeks unik parsial `one_active_cycle` pada ekspresi `(true)` dengan kondisi `finished_at IS NULL` membatasi siklus terbuka menjadi paling banyak satu. |
+| `legacy_import` | `active_cycle_id` | `imported_at = now()` | `id = 1` membatasi tabel menjadi paling banyak satu baris. FK opsional `active_cycle_id → cycles.id`. |
+| `orders` | — | `created_at = now()` | `quantity > 0`, `price_rp > 0`. Indeks `orders_cycle_day (cycle_id, day)`. |
+| `predictions` | — | `id GENERATED ALWAYS AS IDENTITY`, `created_at = now()` | UNIQUE `(cycle_id, day, inputs, model_file)`. |
+| `price_lists` | — | — | `weight_kg > 0`, `price_rp > 0`. |
+| `stock_loss_day_totals` | — | `updated_at = now()` | `kind` hanya `shrinkage` atau `mortality`. `weight_kg >= 0`. PK `(cycle_id, day, kind)` membatasi setiap hari menjadi 0–2 total. |
+| `stock_losses` | — | `created_at = now()` | `kind` hanya `shrinkage` atau `mortality`. `weight_kg > 0`. `birds > 0` untuk `mortality`, dan `birds = 0` untuk `shrinkage`. Indeks `losses_cycle_day (cycle_id, day)`. |
+
+PostgreSQL mendukung setiap PK dan UNIQUE dengan indeks unik. Garis solid ERD menunjukkan FK fisik. FK `(cycle_id, day)` pada pesanan, prediksi, dan kedua tabel susut menunjuk ke PK gabungan `cycle_days`. FK bobot pesanan menunjuk ke `price_lists.weight_kg`. FK percakapan hanya menghubungkan giliran chat ke sesi melalui `session_hash`. Referensi siklus dalam isi chat merupakan metadata logis.
+
+### View stok efektif
+
+`stock_losses_effective` adalah view biasa. Garis putus-putus di ERD menunjukkan dependensi pada `stock_losses` dan `stock_loss_day_totals`. View memakai kombinasi `(cycle_id, day, kind)` sebagai kunci pencocokan. Jika ada total harian, baris rincian untuk kombinasi tersebut dikeluarkan dari view. Total positif muncul sebagai satu baris dan total nol tidak mengeluarkan baris pengganti. Pada baris total, `created_at` berasal dari `updated_at`, dan `birds` dapat bernilai NULL untuk kematian tanpa jumlah ekor. Katalog melaporkan kolom view tanpa constraint NOT NULL, PK, FK, atau indeks tersendiri.
+
+Backend membaca view tersebut untuk stok dan riwayat, serta membaca atau menulis tabel fisik sesuai alur operasional. Penyimpanan chat memakai tabel sesi dan giliran tersendiri. Lihat [operasional](../operations.py) dan [riwayat chat](../chat_history.py).
+
+![Tangkapan asli Neon development dengan informasi akun dan hash sesi disamarkan](../evaluasi/fullstack/database/neon_daftar_tabel_disamarkan.png)

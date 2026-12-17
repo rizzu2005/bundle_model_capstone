@@ -1,11 +1,20 @@
 const baseUrl = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
+let reviewerCode = "";
+
+export function setReviewerCode(code) {
+  reviewerCode = code;
+}
 
 export async function requestApi(path, { method = "GET", body, responseType = "json", headers } = {}) {
   let response;
   try {
     response = await fetch(`${baseUrl}/api/v1${path}`, {
       method,
-      headers: { ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...headers },
+      headers: {
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        ...(reviewerCode ? { "X-APM-Demo-Key": reviewerCode } : {}),
+        ...headers,
+      },
       ...(body === undefined ? {} : {
         body: JSON.stringify(body),
       }),
@@ -18,6 +27,11 @@ export async function requestApi(path, { method = "GET", body, responseType = "j
   if (!response.ok || data === null) {
     const error = new Error(data?.detail || data?.error?.message || "Layanan APM tidak dapat dihubungi. Coba lagi.");
     error.status = response.status;
+    error.code = data?.code;
+    if (error.code === "demo_access_required" && path !== "/access") {
+      setReviewerCode("");
+      window.dispatchEvent(new Event("apm:reviewer-access-required"));
+    }
     throw error;
   }
   return data;

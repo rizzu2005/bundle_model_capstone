@@ -15,6 +15,7 @@ import model_siklus
 import operations as db
 from chatbot import chatbot_bp
 from data_contract import grouped_data
+from demo_access import DemoAccess
 from history_export import XLSX_MIMETYPE, csv_report, excel_report, export_rows
 from schemas import Cycle, CycleName, DailyAction, HistoryExport, Loss, LossTotals, Order, Prediction
 
@@ -94,6 +95,33 @@ app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 16_384
 app.register_blueprint(chatbot_bp)
 
+demo_mode = os.getenv("APM_DEMO_MODE", "0")
+if demo_mode not in {"0", "1"}:
+    raise RuntimeError("APM_DEMO_MODE must be 0 or 1.")
+if demo_mode == "1":
+    chat_per_peer = int(os.getenv("APM_DEMO_CHAT_PER_MINUTE_PER_PEER", "5"))
+    chat_total = int(os.getenv("APM_DEMO_CHAT_PER_MINUTE_TOTAL", "12"))
+    if chat_per_peer < 1 or chat_total < 1:
+        raise RuntimeError("Demo chat limits must be positive integers.")
+    app.extensions["apm_demo_access"] = DemoAccess(
+        os.getenv("APM_DEMO_ACCESS_KEY", ""),
+        chat_per_peer=chat_per_peer,
+        chat_total=chat_total,
+    )
+
+
+@app.before_request
+def require_demo_access():
+    access = app.extensions.get("apm_demo_access")
+    if access and (request.path == "/api" or request.path.startswith("/api/")):
+        return access.check()
+    return None
+
+
+@app.get("/api/v1/access")
+def reviewer_access():
+    return {"ok": True}
+
 
 class ModelUnavailable(Exception):
     pass
@@ -106,8 +134,9 @@ def response_headers(response):
     allowed = {s.strip() for s in os.getenv("CORS_ORIGINS", "").split(",") if s.strip()}
     if origin and origin in allowed:
         response.headers["Access-Control-Allow-Origin"] = origin
-        response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Chat-Turn"
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Chat-Turn, X-APM-Demo-Key"
         response.headers["Access-Control-Allow-Methods"] = "GET, POST, PATCH, DELETE, OPTIONS"
+        response.headers["Access-Control-Expose-Headers"] = "Retry-After"
         response.vary.add("Origin")
     return response
 
@@ -178,8 +207,11 @@ def health():
         available = True
     except psycopg2.Error:
         available = False
-    return {"status": "ok", "model": "files_present" if model_files else "missing",
-            "database": "ready" if available else "unavailable"}
+    ready = model_files and available
+    degraded = bool(app.extensions.get("apm_demo_access")) and not ready
+    return {"status": "unavailable" if degraded else "ok",
+            "model": "files_present" if model_files else "missing",
+            "database": "ready" if available else "unavailable"}, 503 if degraded else 200
 
 
 @app.get("/api/analytics")

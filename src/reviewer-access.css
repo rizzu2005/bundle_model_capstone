@@ -1,0 +1,35 @@
+.modal-backdrop.reviewer-access {
+  align-items: safe center;
+  padding: 16px;
+}
+
+.reviewer-access-card {
+  width: min(100%, 420px);
+  padding: clamp(20px, 5vw, 32px);
+  border: 1px solid #d9e8df;
+  border-radius: 18px;
+  background: #fff;
+  color: #10452e;
+}
+
+.reviewer-access-card img { display: block; height: auto; margin-bottom: 12px; }
+.reviewer-access-card h1 { margin: 0; font-size: 24px; }
+.reviewer-access-card p { margin: 8px 0 0; color: #39594a; overflow-wrap: anywhere; }
+.reviewer-access-card form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 20px; }
+.reviewer-access-card label { font-weight: 700; }
+.reviewer-access-card input {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid #c7dbce;
+  border-radius: 8px;
+  background: #f4f8f5;
+  color: #17261e;
+  font: inherit;
+  font-size: 16px;
+}
+.reviewer-access-card input:focus-visible { outline: 2px solid #087443; outline-offset: 2px; }
+.reviewer-access-card [role="alert"] { margin: 0; color: #a32d2d; }
+.reviewer-access-card .button { min-height: 44px; margin-top: 4px; font-size: 14px; }
+.reviewer-access-status { margin: 24px; color: #10452e; }
