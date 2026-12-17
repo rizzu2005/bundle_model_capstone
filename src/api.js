@@ -1,18 +1,12 @@
-const baseUrl = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
-let reviewerCode = "";
-
-export function setReviewerCode(code) {
-  reviewerCode = code;
-}
-
 export async function requestApi(path, { method = "GET", body, responseType = "json", headers } = {}) {
   let response;
   try {
-    response = await fetch(`${baseUrl}/api/v1${path}`, {
+    response = await fetch(`/api/v1${path}`, {
       method,
+      credentials: "same-origin",
       headers: {
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-        ...(reviewerCode ? { "X-APM-Demo-Key": reviewerCode } : {}),
+        ...(!["GET", "HEAD"].includes(method) ? { "X-APM-Session": "1" } : {}),
         ...headers,
       },
       ...(body === undefined ? {} : {
@@ -29,7 +23,6 @@ export async function requestApi(path, { method = "GET", body, responseType = "j
     error.status = response.status;
     error.code = data?.code;
     if (error.code === "demo_access_required" && path !== "/access") {
-      setReviewerCode("");
       window.dispatchEvent(new Event("apm:reviewer-access-required"));
     }
     throw error;

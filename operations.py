@@ -328,12 +328,14 @@ def dashboard(cursor, *, include_prediction_details=False, note_separator=" · "
             "inputThroughDay": p["day"]} if include_prediction_details else {}),
     } for p in cursor.fetchall()]
     cursor.execute("""
-        SELECT l.* FROM stock_losses_effective l JOIN cycles c ON c.id=l.cycle_id
+        SELECT l.*, (l.created_at AT TIME ZONE 'Asia/Jakarta')::date AS recorded_on
+        FROM stock_losses_effective l JOIN cycles c ON c.id=l.cycle_id
         WHERE c.archived_at IS NULL ORDER BY l.created_at DESC
     """)
     losses = [{
         "id": str(o["id"]), "cycleId": o["cycle_id"], "day": o["day"],
         "kind": o["kind"], "kg": float(o["weight_kg"]), "birds": o["birds"],
+        "date": o["recorded_on"].isoformat(),
     } for o in cursor.fetchall()]
     cursor.execute("""
         SELECT c.name,d.day FROM cycle_days d JOIN cycles c ON c.id=d.cycle_id

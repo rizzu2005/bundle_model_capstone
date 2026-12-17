@@ -6,6 +6,6 @@ import "./styles.css";
 
 createRoot(document.getElementById("root")).render(
   <React.StrictMode>
-    <ReviewerAccess><App /></ReviewerAccess>
+    <ReviewerAccess>{(session) => <App {...session} />}</ReviewerAccess>
   </React.StrictMode>,
 );

@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 import psycopg2
-from flask import Flask, request, send_file
+from flask import Flask, g, jsonify, request, send_file
 from pydantic import ValidationError
 from waitress import serve
 from werkzeug.exceptions import HTTPException
@@ -15,7 +15,7 @@ import model_siklus
 import operations as db
 from chatbot import chatbot_bp
 from data_contract import grouped_data
-from demo_access import DemoAccess
+from demo_access import DemoAccess, SESSION_COOKIE, SESSION_PATH, SESSION_SECONDS
 from history_export import XLSX_MIMETYPE, csv_report, excel_report, export_rows
 from schemas import Cycle, CycleName, DailyAction, HistoryExport, Loss, LossTotals, Order, Prediction
 
@@ -120,7 +120,39 @@ def require_demo_access():
 
 @app.get("/api/v1/access")
 def reviewer_access():
-    return {"ok": True}
+    return {"ok": True, "expiresIn": g.get("apm_session_seconds")}
+
+
+@app.post("/api/v1/access")
+def start_reviewer_session():
+    return issue_reviewer_cookie()
+
+
+@app.post("/api/v1/access/activity")
+def renew_reviewer_session():
+    return issue_reviewer_cookie()
+
+
+def issue_reviewer_cookie():
+    access = app.extensions.get("apm_demo_access")
+    if access is None:
+        return {"ok": True, "expiresIn": None}
+    response = jsonify(ok=True, expiresIn=SESSION_SECONDS)
+    response.set_cookie(
+        SESSION_COOKIE, access.issue_session(), max_age=SESSION_SECONDS, path=SESSION_PATH,
+        httponly=True, secure=request.is_secure or os.getenv("VERCEL") == "1", samesite="Lax",
+    )
+    return response
+
+
+@app.delete("/api/v1/access")
+def end_reviewer_session():
+    response = jsonify(ok=True)
+    response.delete_cookie(
+        SESSION_COOKIE, path=SESSION_PATH, httponly=True,
+        secure=request.is_secure or os.getenv("VERCEL") == "1", samesite="Lax",
+    )
+    return response
 
 
 class ModelUnavailable(Exception):
@@ -134,7 +166,7 @@ def response_headers(response):
     allowed = {s.strip() for s in os.getenv("CORS_ORIGINS", "").split(",") if s.strip()}
     if origin and origin in allowed:
         response.headers["Access-Control-Allow-Origin"] = origin
-        response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Chat-Turn, X-APM-Demo-Key"
+        response.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, X-Chat-Turn, X-APM-Demo-Key, X-APM-Session"
         response.headers["Access-Control-Allow-Methods"] = "GET, POST, PATCH, DELETE, OPTIONS"
         response.headers["Access-Control-Expose-Headers"] = "Retry-After"
         response.vary.add("Origin")

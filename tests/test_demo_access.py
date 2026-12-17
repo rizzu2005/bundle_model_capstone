@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 import psycopg2
 
 from api import app
-from demo_access import DemoAccess
+from demo_access import DemoAccess, SESSION_COOKIE, SESSION_SECONDS
 
 
 REVIEWER_CODE = "test-only-reviewer-code-012345"
@@ -26,7 +26,7 @@ class DemoAccessTest(unittest.TestCase):
     def test_all_business_routes_are_protected_before_handlers(self):
         with patch("api.db.transaction") as transaction:
             for rule in app.url_map.iter_rules():
-                if not rule.rule.startswith("/api/") or rule.endpoint == "health":
+                if not rule.rule.startswith("/api/") or rule.endpoint in {"health", "end_reviewer_session"}:
                     continue
                 path = rule.rule.replace("<int:cycle_id>", "1").replace("<any(xlsx,csv):file_format>", "xlsx")
                 for method in rule.methods - {"OPTIONS", "HEAD"}:
@@ -35,6 +35,74 @@ class DemoAccessTest(unittest.TestCase):
                         self.assertEqual(response.status_code, 401)
                         self.assertEqual(response.json["code"], "demo_access_required")
             transaction.assert_not_called()
+
+    def test_cookie_session_attributes_expiry_and_isolation(self):
+        base = "https://localhost"
+        response = self.client.post("/api/v1/access", headers=self.headers, base_url=base)
+        self.assertEqual(response.json, {"ok": True, "expiresIn": SESSION_SECONDS})
+        cookie = response.headers["Set-Cookie"]
+        for attribute in ("HttpOnly", "Secure", "SameSite=Lax", "Path=/api/v1", f"Max-Age={SESSION_SECONDS}"):
+            self.assertIn(attribute, cookie)
+        self.assertNotIn(REVIEWER_CODE, cookie)
+        self.assertNotIn("Domain=", cookie)
+        self.assertEqual(self.client.get("/api/v1/access", base_url=base).status_code, 200)
+        self.assertEqual(app.test_client().get("/api/v1/access", base_url=base).status_code, 401)
+        with patch("itsdangerous.TimestampSigner.get_timestamp", return_value=0):
+            expired = app.extensions["apm_demo_access"].issue_session()
+        self.client.set_cookie(SESSION_COOKIE, expired, path="/api/v1")
+        self.assertEqual(self.client.get("/api/v1/access", base_url=base).status_code, 401)
+        self.client.set_cookie(SESSION_COOKIE, expired + "invalid", path="/api/v1")
+        self.assertEqual(self.client.get("/api/v1/access", base_url=base).status_code, 401)
+
+    def test_cookie_mutations_require_header_and_logout_clears_cookie(self):
+        self.client.post("/api/v1/access", headers=self.headers)
+        with patch.dict(app.view_functions, {"chatbot.chat": Mock(return_value={"ok": True})}):
+            self.assertEqual(self.client.post("/api/v1/chat").status_code, 403)
+            for status in (200, 200, 429):
+                self.assertEqual(self.client.post("/api/v1/chat", headers={"X-APM-Session": "1"}).status_code, status)
+        self.assertEqual(self.client.delete("/api/v1/access").status_code, 403)
+        response = self.client.delete("/api/v1/access", headers={"X-APM-Session": "1"})
+        self.assertIn("Max-Age=0", response.headers["Set-Cookie"])
+        self.assertEqual(self.client.get("/api/v1/access").status_code, 401)
+
+    def test_activity_renews_idle_session_beyond_a_week_and_passive_reads_do_not(self):
+        now = 1_800_000_000
+        headers = {"X-APM-Session": "1"}
+        with patch("itsdangerous.TimestampSigner.get_timestamp") as signer_clock, patch("demo_access.time") as clock:
+            signer_clock.return_value = clock.return_value = now
+            self.assertEqual(self.client.post("/api/v1/access", headers=self.headers).status_code, 200)
+            for activity in range(1, 44):
+                signer_clock.return_value = clock.return_value = now + activity * (SESSION_SECONDS - 3600)
+                state = self.client.get("/api/v1/access")
+                self.assertEqual(state.json["expiresIn"], 3600)
+                self.assertNotIn("Set-Cookie", state.headers)
+                renewed = self.client.post("/api/v1/access/activity", headers=headers)
+                self.assertEqual(renewed.json["expiresIn"], SESSION_SECONDS)
+                self.assertIn(f"Max-Age={SESSION_SECONDS}", renewed.headers["Set-Cookie"])
+            self.assertGreater(clock.return_value - now, 7 * 24 * 60 * 60)
+            signer_clock.return_value = clock.return_value = now + 43 * (SESSION_SECONDS - 3600) + SESSION_SECONDS
+            self.assertEqual(self.client.get("/api/v1/access").status_code, 401)
+            self.assertEqual(self.client.post("/api/v1/access/activity", headers=headers).status_code, 401)
+
+    def test_idle_boundary_is_exactly_five_hours(self):
+        now = 1_800_000_000
+        with patch("itsdangerous.TimestampSigner.get_timestamp") as signer_clock, patch("demo_access.time") as clock:
+            signer_clock.return_value = clock.return_value = now
+            self.client.post("/api/v1/access", headers=self.headers)
+            signer_clock.return_value = clock.return_value = now + 17999
+            self.assertEqual(self.client.get("/api/v1/access").json["expiresIn"], 1)
+            for elapsed in (18000, 18001):
+                signer_clock.return_value = clock.return_value = now + elapsed
+                self.assertEqual(self.client.get("/api/v1/access").status_code, 401)
+
+    def test_renewal_requires_cookie_and_code_rotation_invalidates_cookie(self):
+        headers = {"X-APM-Session": "1", **self.headers}
+        self.assertEqual(self.client.post("/api/v1/access/activity", headers=headers).status_code, 401)
+        self.client.post("/api/v1/access", headers=self.headers)
+        self.assertEqual(self.client.post("/api/v1/access/activity").status_code, 403)
+        replacement = DemoAccess("new-test-only-access-code-012345", chat_per_peer=2, chat_total=3)
+        with patch.dict(app.extensions, {"apm_demo_access": replacement}):
+            self.assertEqual(self.client.get("/api/v1/access").status_code, 401)
 
     def test_correct_code_passes_and_wrong_code_is_limited(self):
         self.assertEqual(self.client.get("/api/v1/access", headers=self.headers).status_code, 200)
