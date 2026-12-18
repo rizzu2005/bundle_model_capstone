@@ -2,7 +2,8 @@ const DAY_MS = 86_400_000;
 const isoDate = (time) => new Date(time).toISOString().slice(0, 10);
 
 function operationalDays({ cycles, orders, losses }) {
-  const byCycle = new Map(cycles.map((cycle) => [cycle.id, new Map()]));
+  const datedCycles = cycles.filter((cycle) => !cycle.datesNeedReview);
+  const byCycle = new Map(datedCycles.map((cycle) => [cycle.id, new Map()]));
   const totals = new Map();
 
   function entriesFor(entries, date) {
@@ -13,7 +14,7 @@ function operationalDays({ cycles, orders, losses }) {
     return entries.get(date);
   }
 
-  for (const cycle of cycles) {
+  for (const cycle of datedCycles) {
     const day = entriesFor(byCycle.get(cycle.id), cycle.startedAt);
     day.purchases_kg = cycle.totalKg;
     day.purchase_cost = cycle.totalCapital;
@@ -31,7 +32,7 @@ function operationalDays({ cycles, orders, losses }) {
     const day = entriesFor(entries, loss.date);
     day.losses = (day.losses ?? 0) + loss.kg;
   }
-  for (const cycle of cycles) {
+  for (const cycle of datedCycles) {
     let stock = cycle.totalKg;
     for (const entry of [...byCycle.get(cycle.id).values()].sort((a, b) => a.date.localeCompare(b.date))) {
       stock -= (entry.sales_kg ?? 0) + (entry.losses ?? 0);

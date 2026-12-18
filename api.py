@@ -17,7 +17,7 @@ from chatbot import chatbot_bp
 from data_contract import grouped_data
 from demo_access import DemoAccess, SESSION_COOKIE, SESSION_PATH, SESSION_SECONDS
 from history_export import XLSX_MIMETYPE, csv_report, excel_report, export_rows
-from schemas import Cycle, CycleName, DailyAction, HistoryExport, Loss, LossTotals, Order, Prediction
+from schemas import Cycle, CycleName, DailyAction, HistoryExport, Loss, LossTotals, OperationalDate, Order, Prediction
 
 
 LOGGER = logging.getLogger("apm-api")
@@ -348,6 +348,15 @@ def update_loss_totals(cycle_id):
     data = LossTotals.model_validate(request.get_json())
     with db.transaction(write=True) as cursor:
         db.set_loss_totals(cursor, cycle_id, data)
+        return db.dashboard(cursor)
+
+
+@app.patch("/api/v1/cycles/<int:cycle_id>/days/date")
+def update_operational_date(cycle_id):
+    data = OperationalDate.model_validate(request.get_json())
+    with db.transaction(write=True) as cursor:
+        db.set_operational_date(cursor, cycle_id, data.day, data.operationalDate,
+                                confirmed=data.confirmed)
         return db.dashboard(cursor)
 
 

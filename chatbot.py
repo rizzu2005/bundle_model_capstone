@@ -2,6 +2,7 @@
 
 import json
 import logging
+from datetime import date
 import re
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
@@ -33,6 +34,7 @@ from gemini_service import (
     GeminiService,
     GeminiServiceError,
     GeminiTimeoutError,
+    GeminiUnavailableError,
 )
 from schemas import ChatHistoryMessage, ChatRequest
 
@@ -51,10 +53,10 @@ ADVISOR_QUESTIONS = {
 }
 
 SYSTEM_INSTRUCTION = (
-    "Anda adalah asisten informasi berbahasa Indonesia. Untuk kondisi usaha, gunakan "
+    "Jawab dalam bahasa Indonesia. Gunakan "
     "hanya data terpilih yang disediakan backend. Jangan mengarang stok, penjualan, "
-    "pesanan, susut, modal, harga, atau keuntungan. Bedakan realisasi aktual, "
-    "informasi bisnis, dan estimasi. Gunakan 'diperkirakan' tanpa catatan rutin. "
+    "pesanan, susut, modal, harga, atau keuntungan. Jangan mengarang jenis produk (misalnya karkas). Bedakan realisasi aktual, "
+    "informasi bisnis, dan perkiraan hasil akhir siklus. Gunakan 'diperkirakan' tanpa catatan rutin. "
     "Daftar harga adalah konfigurasi, bukan bukti transaksi. Angka pada konteks "
     "sudah dihitung backend; jangan menghitung ulang atau mengubahnya. Sebutkan "
     "sumber bila tersedia. Nilai null/tidak lengkap bukan nol; jika data tidak ada, "
@@ -1014,6 +1016,46 @@ def _build_relevant_data(question, contract, *, categories=None, scope_question=
     return selected, sources
 
 
+UNRECORDED_PRODUCT = re.compile(
+    r"\b(?:karkas|carcass(?:es)?|daging ayam|ayam hidup|ayam potong|ayam beku|ayam fillet|fillet ayam)\b",
+    re.IGNORECASE,
+)
+
+
+def _comparison_facts(presentation):
+    if not presentation or presentation.get("kind") not in {"day", "days", "date"}:
+        return []
+    dated = [row for row in presentation["rows"][:5] if row.get("date") and row.get("kg") is not None]
+    if not dated:
+        return []
+
+    def number(value):
+        return f"{value:,.3f}".rstrip("0").rstrip(".").translate(str.maketrans(",.", ".,"))
+
+    facts = []
+    for row in dated:
+        day = f"Hari {row['day']}, " if row.get("day") else ""
+        fact = f"{day}{row['date']}: terjual {number(row['kg'])} kg"
+        if row.get("revenue") is not None:
+            fact += f", omzet Rp {number(row['revenue'])}"
+        if row.get("stock_kg") is not None:
+            fact += f", sisa stok {number(row['stock_kg'])} kg"
+        if row.get("profit_rp") is not None and row.get("prediction_status"):
+            fact += f". Perkiraan hasil akhir siklus pada pencatatan ini: {row['prediction_status']} (Rp {number(row['profit_rp'])})"
+        facts.append(f"{fact}.")
+    if len(dated) > 1 and all(row.get("revenue") is not None for row in dated):
+        largest = max(row["revenue"] for row in dated)
+        dates = list(dict.fromkeys(row["date"] for row in dated if row["revenue"] == largest))
+        scope = " dari baris yang diringkas" if len(presentation["rows"]) > len(dated) else ""
+        facts.append(f"Omzet tertinggi{scope} pada {' dan '.join(dates)}, sebesar Rp {number(largest)}.")
+    return facts
+
+
+def _grounded_comparison(reply, facts):
+    lines = [re.sub(r"^[-*]\s+", "", line.strip()) for line in reply.splitlines() if line.strip()]
+    return reply if lines == facts else "\n".join(f"- {fact}" for fact in facts)
+
+
 def _compose_context(history, selected, sources):
     parts = []
     if selected:
@@ -1314,6 +1356,10 @@ def answer_chat(payload):
     presentation = None
     try:
         if scoped_analysis:
+            as_of = contract["actual"].get("as_of_date")
+            if as_of:
+                scoped_analysis = resolve_scope(payload.current_message, payload.prior_messages,
+                                                date.fromisoformat(as_of)) or scoped_analysis
             business = contract["business"]
             previous_id = _previous_cycle_id(business["cycles"], business["active_cycle_id"])
             named_ids = _named_cycle_ids(scope_question, business["cycles"])
@@ -1379,8 +1425,15 @@ def answer_chat(payload):
             sources,
         )
 
+    facts = _comparison_facts(presentation) if not explain_method else []
     model_message = payload.current_message
-    if explain_method:
+    if facts:
+        model_message = (
+            f"{model_message[:500]}\n\n"
+            "Jawab dengan menyalin tepat tiap baris berikut sebagai satu butir, urut, termasuk tanggal dan angka. "
+            "Jangan menambah atau mengubah informasi.\n" + "\n".join(f"- {fact}" for fact in facts)
+        )
+    elif explain_method:
         model_message = (
             f"{model_message[:1500]}\n\n"
             "Jelaskan secara singkat jenis data pencatatan yang dipakai, jika tersedia, dan cakupan perkiraannya. "
@@ -1405,7 +1458,7 @@ def answer_chat(payload):
         )
     if guide:
         model_message = (
-            f"{model_message[:1500]}\n\n"
+            f"{model_message[:1800]}\n\n"
             "Jawab bagian analisis saja. Panduan penggunaan aplikasi ditampilkan terpisah."
         )
     try:
@@ -1447,6 +1500,14 @@ def answer_chat(payload):
             conversation_id,
             sources,
         )
+    except GeminiUnavailableError:
+        return _error_response(
+            "gemini_unavailable",
+            "Layanan Gemini sementara tidak tersedia. Coba lagi beberapa saat.",
+            503,
+            conversation_id,
+            sources,
+        )
     except GeminiServiceError as error:
         LOGGER.warning("Gemini request failed (%s).", type(error).__name__)
         return _error_response(
@@ -1461,7 +1522,13 @@ def answer_chat(payload):
         _safe_model_reply(reply),
         explain_limits=bool(PREDICTION_LIMIT_REQUEST.search(scope_question)),
     )
-    if presentation and (
+    if facts:
+        reply = _grounded_comparison(reply, facts)
+    elif UNRECORDED_PRODUCT.search(reply):
+        reply = _purchase_advice(presentation) if topic == "purchase" else (
+            "Rincian jenis produk tidak tersedia pada data pencatatan usaha."
+        )
+    elif presentation and (
         re.search(r"\b(?:DOC|pakan|budidaya|panen)\b", reply, re.IGNORECASE)
         or topic == "purchase" and re.search(r"\d|\b(?:ekor|kilogram|kg|ton|belasan|puluhan|ratusan|ribuan)\b", reply, re.IGNORECASE)
     ):

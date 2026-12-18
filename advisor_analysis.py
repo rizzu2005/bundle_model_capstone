@@ -176,7 +176,9 @@ def daily_row(contract, cycle, day):
     preds = [row for row in contract["predictions"] if row["cycle_id"] == cycle_id and row.get("input_through_day") == day]
     prediction = max(preds, key=lambda row: row.get("created_at") or "", default=None)
     dated = orders or sales
-    dates = sorted({row["date"] for row in dated if row.get("date")})
+    operational = next((item["date"] for item in cycle.get("operational_days", [])
+                        if item["day"] == day and item["date"]), None)
+    dates = [operational] if operational else sorted({row["date"] for row in dated if row.get("date")})
     summary = selected_sales(orders, sales) if dated else dict.fromkeys(("orders", "birds", "kg", "revenue"))
     stock = {"stock_kg": None, "stock_birds": None}
     if cycle_id == contract["business"]["active_cycle_id"] and day == contract["business"]["current_day"] and (dated or losses):
@@ -210,7 +212,9 @@ def cycle_row(contract, cycle):
     view = cycle_view(contract, cycle)
     dates = sorted({row["date"] for row in contract["actual"]["orders"] + contract["actual"]["sales"]
                     if row["cycle_id"] == cycle["id"] and row.get("date")})
-    period = sorted({value for value in (cycle.get("started_at"), dates[-1] if dates else None) if value})
+    end = cycle.get("period_end") if cycle.get("operational_days") else (dates[-1] if dates else None)
+    start = cycle.get("started_at")
+    period = list(dict.fromkeys(value for value in (start, end) if value and (not start or value >= start)))
     return {
         "label": view["name"], "status": "Berjalan" if view["status"] == "active" else "Selesai",
         "cycle_id": cycle["id"],
@@ -226,8 +230,11 @@ def rows_by_date(contract, start, end, cycles):
     actual = contract["actual"]
     by_id = {cycle["id"]: cycle["name"] for cycle in contract["business"]["cycles"]}
     allowed = {cycle["id"] for cycle in cycles} if cycles is not None else set(by_id)
+    review = {cycle["id"] for cycle in contract["business"]["cycles"] if cycle.get("dates_need_review")}
+
     def in_period(row):
-        return row["cycle_id"] in allowed and row.get("date") and start.isoformat() <= row["date"] <= end.isoformat()
+        return (row["cycle_id"] in allowed and row["cycle_id"] not in review
+                and row.get("date") and start.isoformat() <= row["date"] <= end.isoformat())
     order_days = {(row["cycle_id"], row["day"]) for row in actual["orders"]}
     orders, sales = defaultdict(list), defaultdict(list)
     for row in actual["orders"]:
@@ -275,6 +282,8 @@ def analysis_view(contract, scope, previous_id, named_ids=()):
               "cycles": "Perbandingan antarsiklus", "date": "Analisis tanggal pencatatan", "trend": "Tren usaha",
               "date_rank": "Peringkat tanggal pencatatan"}
     notes = []
+    if kind in {"date", "date_rank"} and any(cycle.get("dates_need_review") for cycle in contract["business"]["cycles"]):
+        notes.append("Analisis tanggal belum mencakup siklus yang tanggalnya perlu diverifikasi.")
     if missing:
         notes.append("Siklus berikut tidak ditemukan atau namanya tidak unik: " + ", ".join(map(str, missing)) + ".")
     if scope.previous and previous is None:

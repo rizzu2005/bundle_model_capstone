@@ -108,13 +108,45 @@ def archive_cycle(cursor, cycle_id):
         cursor.execute("UPDATE cycles SET archived_at=now() WHERE id=%s", (cycle_id,))
 
 
-def open_day(cursor, cycle_id, day):
+def open_day(cursor, cycle_id, day, *, require_date=True):
     cycle = active_cycle(cursor, cycle_id)
-    cursor.execute("SELECT completed_at FROM cycle_days WHERE cycle_id = %s AND day = %s", (cycle_id, day))
+    cursor.execute("SELECT completed_at, operational_date FROM cycle_days WHERE cycle_id = %s AND day = %s", (cycle_id, day))
     record = cursor.fetchone()
     if cycle["current_day"] != day or not record or record["completed_at"]:
         raise Conflict("Hari pencatatan sudah ditutup atau belum dibuka.")
-    return cycle
+    if require_date and record["operational_date"] is None:
+        raise Conflict("Tentukan tanggal operasional hari ini terlebih dahulu.")
+    return {**cycle, "operational_date": record["operational_date"]}
+
+
+def set_operational_date(cursor, cycle_id, day, value, *, confirmed=False):
+    cycle = open_day(cursor, cycle_id, day, require_date=False)
+    if cycle["operational_date"] == value:
+        return
+    if day > 1:
+        cursor.execute(
+            "SELECT operational_date FROM cycle_days WHERE cycle_id=%s AND day=%s",
+            (cycle_id, day - 1),
+        )
+        previous = cursor.fetchone()
+        if not previous or previous["operational_date"] is None:
+            raise Conflict("Tanggal operasional hari sebelumnya perlu ditinjau terlebih dahulu.")
+        if value < previous["operational_date"]:
+            raise Conflict("Tanggal operasional tidak boleh lebih awal dari hari sebelumnya.")
+    cursor.execute("""
+        SELECT EXISTS(SELECT 1 FROM orders WHERE cycle_id=%s AND day=%s)
+            OR EXISTS(SELECT 1 FROM stock_losses WHERE cycle_id=%s AND day=%s)
+            OR EXISTS(SELECT 1 FROM stock_loss_day_totals WHERE cycle_id=%s AND day=%s)
+            AS has_records
+    """, (cycle_id, day) * 3)
+    if cursor.fetchone()["has_records"] and not confirmed:
+        raise Conflict("Konfirmasi diperlukan untuk mengubah tanggal pencatatan hari ini.")
+    cursor.execute("UPDATE cycle_days SET operational_date=%s WHERE cycle_id=%s AND day=%s",
+                   (value, cycle_id, day))
+    cursor.execute("UPDATE orders SET recorded_on=%s WHERE cycle_id=%s AND day=%s",
+                   (value, cycle_id, day))
+    if day == 1:
+        cursor.execute("UPDATE cycles SET started_at=%s WHERE id=%s", (value, cycle_id))
 
 
 def save_cycle(cursor, data, cycle_id=None):
@@ -125,9 +157,14 @@ def save_cycle(cursor, data, cycle_id=None):
             VALUES (%s,%s,%s,%s,%s) RETURNING *
         """, values)
         cycle = cursor.fetchone()
-        cursor.execute("INSERT INTO cycle_days (cycle_id, day) VALUES (%s, 1)", (cycle["id"],))
+        cursor.execute("INSERT INTO cycle_days (cycle_id, day, operational_date) VALUES (%s, 1, %s)",
+                       (cycle["id"], data.startedAt))
         return cycle_view(cycle)
-    active_cycle(cursor, cycle_id)
+    cycle = active_cycle(cursor, cycle_id)
+    if data.startedAt != cycle["started_at"]:
+        if cycle["current_day"] != 1:
+            raise Conflict("Tanggal mulai siklus terkunci setelah Hari 1 selesai.")
+        set_operational_date(cursor, cycle_id, 1, data.startedAt)
     kg, birds = used_stock(cursor, cycle_id)
     if kg > data.totalKg or birds > data.totalBirds:
         raise Conflict("Stok awal tidak boleh lebih kecil dari stok yang telah tercatat.")
@@ -174,7 +211,7 @@ def add_order(cursor, cycle_id, data):
     cursor.execute("""
         INSERT INTO orders (id, cycle_id, day, recorded_on, quantity, weight_kg, price_rp, customer_name)
         VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
-    """, (str(data.id), cycle_id, data.day, today(), data.quantity, data.weight, price["price_rp"], data.customerName))
+    """, (str(data.id), cycle_id, data.day, cycle["operational_date"], data.quantity, data.weight, price["price_rp"], data.customerName))
     return True
 
 
@@ -239,9 +276,9 @@ def complete_day(cursor, cycle_id, day):
 
 def finish_cycle(cursor, cycle_id):
     active_cycle(cursor, cycle_id)
-    cursor.execute("SELECT completed_at FROM cycle_days WHERE cycle_id=%s AND day=3", (cycle_id,))
+    cursor.execute("SELECT completed_at, operational_date FROM cycle_days WHERE cycle_id=%s AND day=3", (cycle_id,))
     last_day = cursor.fetchone()
-    if not last_day or not last_day["completed_at"]:
+    if not last_day or not last_day["completed_at"] or not last_day["operational_date"]:
         raise Conflict("Selesaikan pencatatan hari ke-3 terlebih dahulu.")
     cursor.execute("UPDATE cycles SET finished_at=now() WHERE id=%s", (cycle_id,))
 
@@ -249,13 +286,13 @@ def finish_cycle(cursor, cycle_id):
 def prediction_inputs(cursor, cycle_id, day):
     cycle = active_cycle(cursor, cycle_id)
     cursor.execute("""
-        SELECT d.day, d.completed_at, coalesce(sum(o.quantity * o.weight_kg),0) AS kg,
+        SELECT d.day, d.completed_at, d.operational_date, coalesce(sum(o.quantity * o.weight_kg),0) AS kg,
                coalesce(sum(o.quantity * o.price_rp),0) AS revenue
         FROM cycle_days d LEFT JOIN orders o USING (cycle_id, day)
-        WHERE d.cycle_id=%s AND d.day <= %s GROUP BY d.day, d.completed_at ORDER BY d.day
+        WHERE d.cycle_id=%s AND d.day <= %s GROUP BY d.day, d.completed_at, d.operational_date ORDER BY d.day
     """, (cycle_id, day))
     rows = cursor.fetchall()
-    if len(rows) != day or any(not row["kg"] and not row["completed_at"] for row in rows):
+    if len(rows) != day or any(not row["operational_date"] or (not row["kg"] and not row["completed_at"]) for row in rows):
         raise Conflict("Catat penjualan atau selesaikan input pada setiap hari yang diprediksi.")
     kg = sum(row["kg"] for row in rows)
     revenue = sum(row["revenue"] for row in rows)
@@ -297,24 +334,24 @@ def dashboard(cursor, *, include_prediction_details=False, note_separator=" · "
         "totalKg": float(o["quantity"] * o["weight_kg"]), "totalPrice": float(o["quantity"] * o["price_rp"]),
     } for o in cursor.fetchall()]
     cursor.execute("""
-        SELECT d.cycle_id,c.name,d.day,coalesce(min(o.recorded_on),(d.completed_at AT TIME ZONE 'Asia/Jakarta')::date) AS date,
+        SELECT d.cycle_id,c.name,d.day,coalesce(d.operational_date,min(o.recorded_on)) AS date,
                coalesce(sum(o.quantity * o.weight_kg),0) AS kg,
                coalesce(sum(o.quantity * o.price_rp),0) AS revenue,
                string_agg(nullif(o.customer_name,''), %s ORDER BY o.created_at) AS note
         FROM cycle_days d JOIN cycles c ON c.id=d.cycle_id LEFT JOIN orders o USING (cycle_id, day)
         WHERE c.archived_at IS NULL
-        GROUP BY d.cycle_id,c.name,d.day,d.completed_at
+        GROUP BY d.cycle_id,c.name,d.day,d.completed_at,d.operational_date
         HAVING count(o.id)>0 OR d.completed_at IS NOT NULL
         ORDER BY d.cycle_id,d.day
     """, (note_separator,))
     sales = [{
         "id": f"{s['cycle_id']}:{s['day']}", "cycleName": s["name"], "cycleId": s["cycle_id"],
-        "day": s["day"], "date": s["date"].isoformat(), "kg": float(s["kg"]),
+        "day": s["day"], "date": s["date"].isoformat() if s["date"] else None, "kg": float(s["kg"]),
         "revenue": float(s["revenue"]), "sellPrice": round(s["revenue"] / s["kg"]) if s["kg"] else 0,
         "note": s["note"] or "",
     } for s in cursor.fetchall()]
     cursor.execute("""
-        SELECT p.*, c.name, (p.created_at AT TIME ZONE 'Asia/Jakarta')::date AS date,
+        SELECT p.*, c.name, d.operational_date AS date,
                (d.completed_at IS NOT NULL) AS input_day_completed
         FROM predictions p JOIN cycles c ON c.id=p.cycle_id
         LEFT JOIN cycle_days d ON d.cycle_id=p.cycle_id AND d.day=p.day
@@ -322,20 +359,21 @@ def dashboard(cursor, *, include_prediction_details=False, note_separator=" · "
     """)
     predictions = [{
         **p["result"], "id": p["id"], "cycleId": p["cycle_id"], "cycleName": p["name"],
-        "date": p["date"].isoformat(), "createdAt": p["created_at"].isoformat(),
+        "date": p["date"].isoformat() if p["date"] else None, "createdAt": p["created_at"].isoformat(),
         "inputDayCompleted": p["input_day_completed"],
         **({"modelArtifact": p["model_file"], "modelInputs": p["inputs"],
             "inputThroughDay": p["day"]} if include_prediction_details else {}),
     } for p in cursor.fetchall()]
     cursor.execute("""
-        SELECT l.*, (l.created_at AT TIME ZONE 'Asia/Jakarta')::date AS recorded_on
+        SELECT l.*, d.operational_date AS recorded_on
         FROM stock_losses_effective l JOIN cycles c ON c.id=l.cycle_id
+        JOIN cycle_days d ON d.cycle_id=l.cycle_id AND d.day=l.day
         WHERE c.archived_at IS NULL ORDER BY l.created_at DESC
     """)
     losses = [{
         "id": str(o["id"]), "cycleId": o["cycle_id"], "day": o["day"],
         "kind": o["kind"], "kg": float(o["weight_kg"]), "birds": o["birds"],
-        "date": o["recorded_on"].isoformat(),
+        "date": o["recorded_on"].isoformat() if o["recorded_on"] else None,
     } for o in cursor.fetchall()]
     cursor.execute("""
         SELECT c.name,d.day FROM cycle_days d JOIN cycles c ON c.id=d.cycle_id
@@ -362,9 +400,38 @@ def dashboard(cursor, *, include_prediction_details=False, note_separator=" · "
             for index, item in enumerate(snapshot.get("predictions", []))
             if item.get("cycleName") != imported_name or backup["active_cycle_id"] not in archived
         )
+    cursor.execute("""
+        SELECT d.cycle_id,d.day,d.operational_date,d.completed_at,
+            EXISTS(SELECT 1 FROM orders o WHERE (o.cycle_id,o.day)=(d.cycle_id,d.day))
+            OR EXISTS(SELECT 1 FROM stock_losses l WHERE (l.cycle_id,l.day)=(d.cycle_id,d.day))
+            OR EXISTS(SELECT 1 FROM stock_loss_day_totals t WHERE (t.cycle_id,t.day)=(d.cycle_id,d.day))
+            AS has_records
+        FROM cycle_days d ORDER BY d.day
+    """)
+    days = {}
+    for row in cursor.fetchall():
+        value = row["operational_date"]
+        days.setdefault(row["cycle_id"], []).append({
+            "day": row["day"], "date": value.isoformat() if value else None,
+            "completed": row["completed_at"] is not None, "hasRecords": row["has_records"],
+        })
+
+    def dashboard_cycle(row):
+        view = cycle_view(row)
+        records = days.get(row["id"], [])
+        known = [item["date"] for item in records if item["date"]
+                 and (item["day"] == 1 or item["completed"] or item["hasRecords"])]
+        final = next((item["date"] for item in records if item["day"] == 3), None)
+        return {
+            **view, "days": records,
+            "periodEnd": final if row["finished_at"] else (known[-1] if known else None),
+            "datesNeedReview": any(not item["date"] and (item["completed"] or item["hasRecords"])
+                                   for item in records),
+        }
+
     return {
-        "cycle": cycle_view(active) if active else None,
-        "cycles": [cycle_view(row) for row in cycles], "currentDay": active["current_day"] if active else 0,
+        "cycle": dashboard_cycle(active) if active else None,
+        "cycles": [dashboard_cycle(row) for row in cycles], "currentDay": active["current_day"] if active else 0,
         "orders": orders, "sales": sales, "predictions": predictions, "losses": losses,
         "date": today().isoformat(), "completedDays": completed, "reservedCycleNames": list(archived.values()),
     }

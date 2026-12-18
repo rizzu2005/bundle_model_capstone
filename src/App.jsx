@@ -62,7 +62,6 @@ function dashboardState(data) {
     cycle: {
       ...EMPTY_STATE.cycle,
       name: `Siklus ${lastNumber + 1}`,
-      startedAt: data.date,
     },
   };
 }
@@ -213,7 +212,7 @@ function App({ onLogout, loggingOut, logoutError }) {
   const cycleMenuRef = useRef(null);
   const cycleMenuButton = useRef(null);
   const [dateDraft, setDateDraft] = useState(null);
-  const [pendingStartDate, setPendingStartDate] = useState(null);
+  const [dateError, setDateError] = useState("");
   const editDateButton = useRef(null);
   const [showOrdersModal, setShowOrdersModal] = useState(false);
   const [showCompleteDay, setShowCompleteDay] = useState(false);
@@ -238,6 +237,7 @@ function App({ onLogout, loggingOut, logoutError }) {
   const [showRecordingMenu, setShowRecordingMenu] = useState(false);
   const [showLossModal, setShowLossModal] = useState(false);
   const [lossDraft, setLossDraft] = useState({ shrinkage: "", mortality: "" });
+  const blockedLossDraftDay = useRef(null);
   const [confirmedZeroLoss, setConfirmedZeroLoss] = useState(null);
   const [analyticsPeriod, setAnalyticsPeriod] = useState("all");
   const focusOrdersClose = useCallback((button) => button?.focus({ preventScroll: true }), []);
@@ -356,7 +356,7 @@ function App({ onLogout, loggingOut, logoutError }) {
   const stockPctLabel = stockPct > 0 && stockPct < 0.01
     ? "<0,01%"
     : `${stockPct.toLocaleString("id-ID", { maximumFractionDigits: 2 })}%`;
-  const todayOrders = (saved.orders || []).filter((order) => order.type === "customer" && order.cycleId === saved.cycle.id && order.date === saved.date && order.day === saved.currentDay);
+  const todayOrders = (saved.orders || []).filter((order) => order.type === "customer" && order.cycleId === saved.cycle.id && order.day === saved.currentDay);
   const todaySaleKg = todayOrders.reduce((sum, order) => sum + order.totalKg, 0);
   const todayRevenue = todayOrders.reduce((sum, order) => sum + order.totalPrice, 0);
   const kgPerEkor = analytics?.kg_per_ekor ?? 0.9104573938520935;
@@ -389,6 +389,10 @@ function App({ onLogout, loggingOut, logoutError }) {
   const cycleReadyForOrders = Boolean(saved.cycle.id && saved.cycle.totalKg > 0
     && saved.cycle.totalBirds > 0 && saved.cycle.totalCapital > 0);
   const nextDay = saved.currentDay;
+  const activeDay = saved.cycle.days?.find((item) => item.day === nextDay);
+  const activeDate = activeDay?.date ?? "";
+  const dateRequired = Boolean(saved.cycle.id && !todayComplete && !activeDate);
+  const previousDate = saved.cycle.days?.find((item) => item.day === nextDay - 1)?.date;
 
   const remainingBirds = Math.max(Number(saved.cycle.totalBirds || 0) - soldBirdCount - deadBirds, 0);
   const knownIds = new Set(saved.cycles.map((cycle) => cycle.id));
@@ -410,7 +414,7 @@ function App({ onLogout, loggingOut, logoutError }) {
     return {
       ...cycle, key: cycle.id ?? cycle.name, sales, orders, losses,
       start: cycle.startedAt ?? sales[0]?.date,
-      end: sales.at(-1)?.date,
+      end: cycle.id ? cycle.periodEnd : sales.at(-1)?.date,
       prediction: mostCompletePrediction(saved.predictions, matches),
       soldKg: sales.reduce((sum, sale) => sum + sale.kg, 0),
       revenue: sales.reduce((sum, sale) => sum + (sale.revenue ?? 0), 0),
@@ -422,7 +426,7 @@ function App({ onLogout, loggingOut, logoutError }) {
     const searchable = [cycle.name, cycle.start, formatDate(cycle.start), cycle.end, formatDate(cycle.end)].join(" ").toLowerCase();
     return searchable.includes(query)
       && (!historyStatus || cycle.prediction?.status === historyStatus)
-      && (!historyDate || (historyDate >= cycle.start && historyDate <= (cycle.end ?? cycle.start)));
+      && (!historyDate || (!cycle.datesNeedReview && historyDate >= cycle.start && historyDate <= (cycle.end ?? cycle.start)));
   });
   const selectedHistory = historySelection === undefined ? history[0] : history.find((cycle) => cycle.key === historySelection);
   const forecast = predictionAppearance(prediction?.status, prediction?.profit_pct, prediction?.profit_rp);
@@ -484,8 +488,8 @@ function App({ onLogout, loggingOut, logoutError }) {
       setOrderError("Atur stok awal, jumlah ayam, dan modal pembelian melalui Kelola Siklus sebelum menyimpan pesanan.");
       return;
     }
-    if (todayComplete) {
-      setOrderError("Pencatatan hari ini sudah ditutup.");
+    if (todayComplete || dateRequired) {
+      setOrderError(dateRequired ? "Gunakan Edit Tanggal untuk menentukan tanggal operasional sebelum menyimpan pesanan." : "Pencatatan hari ini sudah ditutup.");
       return;
     }
     const quantity = Number(orderDraft.quantity);
@@ -543,7 +547,7 @@ function App({ onLogout, loggingOut, logoutError }) {
       setNotice("Atur stok awal melalui Kelola Siklus sebelum menyelesaikan pencatatan.");
       return;
     }
-    if (todayComplete) return;
+    if (todayComplete || dateRequired) return;
     void updateOperations(async () => {
       const data = await requestApi(`/cycles/${saved.cycle.id}/days/complete`, {
         method: "POST", body: { day: nextDay },
@@ -579,7 +583,6 @@ function App({ onLogout, loggingOut, logoutError }) {
         method: cycleId ? "PATCH" : "POST", body,
       });
       setShowCycleModal(false);
-      setPendingStartDate(null);
       setOrderError("");
       setNotice(cycleId ? "Informasi siklus berhasil diperbarui." : "Siklus baru berhasil dibuat.");
       const updatedDashboard = await loadDashboard();
@@ -601,14 +604,13 @@ function App({ onLogout, loggingOut, logoutError }) {
   }
 
   function finishCycle() {
-    if (!saved.cycle.id || nextDay !== 3 || !todayComplete || busy) return;
+    if (!saved.cycle.id || nextDay !== 3 || !todayComplete || !activeDate || busy) return;
     void updateOperations(async () => {
       setCloseCycleError("");
       try {
         const data = await requestApi(`/cycles/${saved.cycle.id}/rollover`, { method: "POST" });
         setSaved(dashboardState(data));
         setShowCloseCycle(false);
-        setPendingStartDate(null);
         setOrderDraft({ quantity: "", weight: "", customerName: "" });
         setOrderError("");
         setModelError("");
@@ -621,6 +623,12 @@ function App({ onLogout, loggingOut, logoutError }) {
 
   function saveLoss(event) {
     event.preventDefault();
+    if (todayComplete) return;
+    if (dateRequired) {
+      blockedLossDraftDay.current = `${saved.cycle.id}:${nextDay}`;
+      setNotice("Silakan tentukan tanggal operasional melalui Edit Tanggal terlebih dahulu.");
+      return;
+    }
     void updateOperations(async () => {
       const data = await requestApi(`/cycles/${saved.cycle.id}/losses`, {
         method: "PATCH",
@@ -634,54 +642,40 @@ function App({ onLogout, loggingOut, logoutError }) {
         mortality: lossDraft.mortality !== "" && Number(lossDraft.mortality) === 0,
       });
       setSaved(dashboardState(data));
+      blockedLossDraftDay.current = null;
       setShowLossModal(false);
       setNotice("Pencatatan stok berhasil disimpan.");
     });
   }
 
-  const cycleStartDate = saved.cycle.id ? saved.cycle.startedAt : pendingStartDate ?? saved.cycle.startedAt;
+  const cycleStartDate = saved.cycle.startedAt;
 
   function closeDateEditor() {
     setDateDraft(null);
+    setDateError("");
     editDateButton.current?.focus();
   }
 
   function saveDate(event) {
     event.preventDefault();
-    if (!dateDraft || busy) return;
-    const cycle = saved.cycle;
-    if (!cycle.id) {
-      setPendingStartDate(dateDraft);
-      closeDateEditor();
-      return;
-    }
-    if (dateDraft === cycle.startedAt) {
+    if (!dateDraft || busy || todayComplete) return;
+    if (dateDraft === activeDate) {
       closeDateEditor();
       return;
     }
     void updateOperations(async () => {
-      const updated = await requestApi(`/cycles/${cycle.id}`, {
-        method: "PATCH",
-        body: {
-          startedAt: dateDraft,
-          name: cycle.name,
-          totalKg: cycle.totalKg,
-          totalBirds: cycle.totalBirds,
-          totalCapital: cycle.totalCapital,
-        },
-      });
-      setSaved((current) => ({
-        ...current,
-        cycle: current.cycle.id === updated.id ? updated : current.cycle,
-        cycles: current.cycles.map((item) => item.id === updated.id ? updated : item),
-      }));
-      closeDateEditor();
-      setNotice("Tanggal pencatatan berhasil diperbarui.");
-      const completedDays = [1, 2, 3].filter((day) => (
-        saved.completedDays.includes(`${cycle.name}:day:${day}`)
-      ));
-      for (const day of completedDays) {
-        await refreshPrediction(cycle.id, day);
+      setDateError("");
+      try {
+        const data = await requestApi(`/cycles/${saved.cycle.id}/days/date`, {
+          method: "PATCH",
+          body: { day: nextDay, operationalDate: dateDraft, confirmed: true },
+        });
+        setSaved(dashboardState(data));
+        setOrderError("");
+        closeDateEditor();
+        setNotice("Tanggal pencatatan berhasil diperbarui.");
+      } catch (error) {
+        setDateError(error.message);
       }
     });
   }
@@ -839,9 +833,10 @@ function App({ onLogout, loggingOut, logoutError }) {
                     <small>/ 3</small>
                     <i className="cycle-segments" aria-hidden="true">{[1, 2, 3].map((day) => <i key={day} className={day <= nextDay ? "filled" : ""} />)}</i>
                   </span>
-                  <span className="banner-date"><CalendarDays size={15} />{formatDate(cycleStartDate, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</span>
+                  <span className="banner-date"><CalendarDays size={15} />{activeDate ? formatDate(activeDate, { weekday: "long", day: "numeric", month: "long", year: "numeric" }) : "Tanggal operasional belum ditentukan"}</span>
                   <button ref={editDateButton} className="button button-outline compact-button" type="button"
-                    disabled={storageLoading || busy || Boolean(storageError)} onClick={() => setDateDraft(cycleStartDate)}>Edit Tanggal</button>
+                    disabled={!saved.cycle.id || todayComplete || storageLoading || busy || Boolean(storageError)} onClick={() => setDateDraft(activeDate)}>Edit Tanggal</button>
+                  {saved.cycle.datesNeedReview && <small>Tanggal pencatatan lama perlu diverifikasi.</small>}
                 </div>
               </div>
 
@@ -917,6 +912,7 @@ function App({ onLogout, loggingOut, logoutError }) {
                   </div>
                   <div className="order-input-note"><Info size={14} aria-hidden="true" /><span>{!storageLoading && !storageError && !cycleReadyForOrders
                     ? "Atur stok awal melalui Kelola Siklus sebelum menyimpan pesanan."
+                    : dateRequired ? "Tentukan tanggal operasional melalui Edit Tanggal sebelum mencatat."
                     : saved.cycle.id && todayComplete ? "Input hari ini sudah selesai. Lanjutkan ke hari berikutnya."
                     : "Harga jual otomatis dari Price List sesuai berat ayam per ekor. Pesanan tersimpan akan muncul di ringkasan hari ini."}</span></div>
                   {orderError && <p className="order-input-note order-input-error" role="alert"><AlertTriangle size={14} aria-hidden="true" />{orderError}</p>}
@@ -964,7 +960,10 @@ function App({ onLogout, loggingOut, logoutError }) {
                   <HistoricalChart title="Harga jual vs harga beli (Rp/kg)" data={historyCharts.weekly} axis={historyAxis} series={[{ key: "sell_price", label: "Harga jual" }, { key: "buy_price", label: "Harga beli" }]} format={(value) => `${formatRupiah(value)}/kg`} />
                   <HistoricalChart wide title="Stok akhir dan kejadian susut/mati yang tercatat" data={historyCharts.daily} axis={historyAxis} series={[{ key: "stock_kg", label: "Stok akhir" }, { key: "losses", label: "Susut & mati" }]} format={(value) => formatKg(value, 3)} />
                 </div>
-                <div className="analytics-disclaimer"><CircleHelp size={14} /><span>{activeAnalytics
+                <div className="analytics-disclaimer"><CircleHelp size={14} /><span>{
+                  (activeAnalytics ? saved.cycle.datesNeedReview : saved.cycles.some((cycle) => cycle.datesNeedReview))
+                    && "Siklus yang tanggalnya perlu diverifikasi tetap tersedia di Riwayat Prediksi. Grafik tanggal belum mencakup siklus tersebut. "
+                }{activeAnalytics
                   ? "Grafik siklus aktif menggunakan transaksi yang tersimpan di PostgreSQL."
                   : <>
                     {historyCharts.cutoff && `Grafik memakai referensi historis hingga ${formatDate(historyCharts.cutoff)} dan pencatatan aplikasi setelah tanggal tersebut. `}
@@ -993,7 +992,7 @@ function App({ onLogout, loggingOut, logoutError }) {
                     <thead><tr><th>Siklus</th><th>Periode</th><th>Pesanan</th><th>Terjual</th><th>Pendapatan</th><th>Estimasi Profit</th><th>Status</th><th>Aksi</th></tr></thead>
                     <tbody>{history.map((cycle) => <tr key={cycle.key} className={cycle.key === selectedHistory?.key ? "selected-cycle" : ""}>
                       <td><strong>{cycle.name}</strong></td>
-                      <td>{formatDate(cycle.start, shortDate)}{cycle.end && cycle.end !== cycle.start ? ` – ${formatDate(cycle.end, shortDate)}` : ""}</td>
+                      <td>{formatDate(cycle.start, shortDate)}{cycle.end && cycle.end !== cycle.start ? ` – ${formatDate(cycle.end, shortDate)}` : ""}{cycle.datesNeedReview && <small> · Tanggal perlu verifikasi</small>}</td>
                       <td>{cycle.id ? cycle.orders.length : "—"}</td><td>{formatKg(cycle.soldKg)}</td><td>{formatRupiah(cycle.revenue)}</td>
                       <td>{cycle.prediction ? formatProfitPct(cycle.prediction.profit_pct, { signed: true }) : "—"}</td>
                       <td><PredictionBadge prediction={cycle.prediction} /></td>
@@ -1014,7 +1013,7 @@ function App({ onLogout, loggingOut, logoutError }) {
                 {selectedHistory && <section ref={historyDetailRef} id="history-cycle-detail" tabIndex={-1} className="panel history-detail" aria-label="Detail siklus">
                   <div className="history-detail-head">
                     <span className="record-icon"><ClipboardList size={18} /></span>
-                    <div className="history-detail-title"><div className="history-detail-heading"><h2>{selectedHistory.name}</h2><PredictionBadge prediction={selectedHistory.prediction} /></div><p>{formatDate(selectedHistory.start, shortDate)}{selectedHistory.end && selectedHistory.end !== selectedHistory.start ? ` – ${formatDate(selectedHistory.end, shortDate)}` : ""}</p></div>
+                    <div className="history-detail-title"><div className="history-detail-heading"><h2>{selectedHistory.name}</h2><PredictionBadge prediction={selectedHistory.prediction} /></div><p>{formatDate(selectedHistory.start, shortDate)}{selectedHistory.end && selectedHistory.end !== selectedHistory.start ? ` – ${formatDate(selectedHistory.end, shortDate)}` : ""}{selectedHistory.datesNeedReview && " · Tanggal perlu verifikasi"}</p></div>
                     <IconButton label="Tutup detail siklus" onClick={() => setHistorySelection(null)}><X size={16} /></IconButton>
                   </div>
                   <div className="history-detail-tabs" aria-label="Kategori detail">
@@ -1028,8 +1027,8 @@ function App({ onLogout, loggingOut, logoutError }) {
                     <StatusCard icon={Banknote} label="Total Pendapatan" value={formatRupiah(selectedHistory.revenue)} />
                     <StatusCard icon={Layers3} label="Sisa Stok" value={selectedHistory.totalKg == null ? "—" : formatKg(Math.max(0, selectedHistory.totalKg - selectedHistory.soldKg - selectedHistory.lossKg))} />
                   </div>}
-                  {historyTab === "Pemesanan" && <div className="today-orders-list">{selectedHistory.orders.length ? selectedHistory.orders.map((order) => <div className="today-order-row" key={order.id}><div><strong>{order.customerName || "Pesanan"}</strong><span>Hari {order.day} · {order.quantity} ekor · {formatKg(order.totalKg)}</span></div><strong>{formatRupiah(order.totalPrice)}</strong></div>) : <p className="orders-empty">Belum ada pesanan tercatat.</p>}</div>}
-                  {historyTab === "Pencatatan Stok" && <div className="today-orders-list">{selectedHistory.losses.length ? selectedHistory.losses.map((loss) => <div className="today-order-row" key={loss.id}><strong>Hari {loss.day} · {loss.kind === "mortality" ? "Ayam Mati" : "Susut"}</strong><span>{formatKg(loss.kg)}</span></div>) : <p className="orders-empty">Belum ada susut atau kematian tercatat.</p>}</div>}
+                  {historyTab === "Pemesanan" && <div className="today-orders-list">{selectedHistory.orders.length ? selectedHistory.orders.map((order) => <div className="today-order-row" key={order.id}><div><strong>{order.customerName || "Pesanan"}</strong><span>Hari {order.day} · {formatDate(order.date, shortDate)} · {order.quantity} ekor · {formatKg(order.totalKg)}</span></div><strong>{formatRupiah(order.totalPrice)}</strong></div>) : <p className="orders-empty">Belum ada pesanan tercatat.</p>}</div>}
+                  {historyTab === "Pencatatan Stok" && <div className="today-orders-list">{selectedHistory.losses.length ? selectedHistory.losses.map((loss) => <div className="today-order-row" key={loss.id}><strong>Hari {loss.day} · {loss.kind === "mortality" ? "Ayam Mati" : "Susut"}</strong><span>{formatDate(loss.date, shortDate)} · {formatKg(loss.kg)}</span></div>) : <p className="orders-empty">Belum ada susut atau kematian tercatat.</p>}</div>}
                   {(historyTab === "Ringkasan" || historyTab === "Hasil Prediksi") && <div
                     className="cycle-forecast prediction-card"
                     data-prediction-tone={historyForecast.tone}>
@@ -1062,10 +1061,10 @@ function App({ onLogout, loggingOut, logoutError }) {
         <div className="daily-footer">
           <button className="button button-outline" type="button" onClick={() => setShowOrdersModal(true)}><ClipboardList size={15} /> Lihat Pesanan Siklus Ini</button>
           <button className="button button-green" type="button" onClick={() => setShowCompleteDay(true)}
-            disabled={(Boolean(saved.cycle.id) && todayComplete) || busy || storageLoading || Boolean(storageError)}>
+            disabled={(Boolean(saved.cycle.id) && (todayComplete || dateRequired)) || busy || storageLoading || Boolean(storageError)}>
             <Check size={15} aria-hidden="true" /> Selesai Input Hari Ini
           </button>
-          {nextDay === 3 && <button className="button button-green" type="button" onClick={openCloseCycle} disabled={!todayComplete || busy || Boolean(storageError)}><RotateCcw size={15} /> Siklus Selesai</button>}
+          {nextDay === 3 && <button className="button button-green" type="button" onClick={openCloseCycle} disabled={!todayComplete || !activeDate || busy || Boolean(storageError)}><RotateCcw size={15} /> Siklus Selesai</button>}
         </div>
       )}
 
@@ -1081,7 +1080,7 @@ function App({ onLogout, loggingOut, logoutError }) {
           <div className="date-editor-actions">
             <button className="button date-editor-cancel" type="button" disabled={busy} onClick={() => setShowCloseCycle(false)} autoFocus>Batal</button>
             <button className="button button-green" type="button" onClick={finishCycle}
-              disabled={!saved.cycle.id || nextDay !== 3 || !todayComplete || busy || storageLoading || Boolean(storageError)}>Konfirmasi</button>
+              disabled={!saved.cycle.id || nextDay !== 3 || !todayComplete || !activeDate || busy || storageLoading || Boolean(storageError)}>Konfirmasi</button>
           </div>
         </Modal>
       )}
@@ -1178,26 +1177,29 @@ function App({ onLogout, loggingOut, logoutError }) {
             }}>Stok awal dan total pembelian <span aria-hidden="true">›</span></button>
             <button className="button button-outline" type="button" disabled={todayComplete} onClick={() => {
               setShowRecordingMenu(false);
-              setLossDraft({
-                shrinkage: cycleLosses.some((loss) => loss.kind === "shrinkage") ? Number(shrinkageKg.toFixed(3)) : "",
-                mortality: cycleLosses.some((loss) => loss.kind === "mortality") ? Number(mortalityKg.toFixed(3)) : "",
-              });
+              if (blockedLossDraftDay.current !== `${saved.cycle.id}:${nextDay}`) {
+                blockedLossDraftDay.current = null;
+                setLossDraft({
+                  shrinkage: cycleLosses.some((loss) => loss.kind === "shrinkage") ? Number(shrinkageKg.toFixed(3)) : "",
+                  mortality: cycleLosses.some((loss) => loss.kind === "mortality") ? Number(mortalityKg.toFixed(3)) : "",
+                });
+              }
               setShowLossModal(true);
             }}>Susut dan ayam mati <span aria-hidden="true">›</span></button>
           </div>
           {todayComplete && <p className="recording-menu-hint">{saved.cycle.id ? "Pencatatan hari ini sudah ditutup." : "Atur stok awal untuk mulai mencatat susut dan ayam mati."}</p>}
           <h3>Pesanan seluruh siklus</h3>
-          {cycleOrders.length ? <div className="today-orders-list">
-            {cycleOrders.map((order) => (
+          {modalOrders.length ? <div className="today-orders-list">
+            {modalOrders.map((order) => (
               <div className="today-order-row" key={order.id}>
                 <div>
                   <strong>{order.customerName || "Pesanan tanpa nama"}</strong>
-                  <span>Hari {order.day} · {order.quantity.toLocaleString("id-ID")} ekor · {formatKg(order.totalKg, 3)}</span>
+                  <span>Hari {order.day} · {formatDate(order.date, shortDate)} · {order.quantity.toLocaleString("id-ID")} ekor · {formatKg(order.totalKg, 3)}</span>
                 </div>
                 <strong>{formatRupiah(order.totalPrice)}</strong>
               </div>
             ))}
-          </div> : <p className="recording-menu-empty">Belum ada pesanan di hari ini.</p>}
+          </div> : <p className="recording-menu-empty">Belum ada pesanan dalam siklus ini.</p>}
           <div className="date-editor-actions">
             <button className="button button-outline" type="button" onClick={() => setShowRecordingMenu(false)}>Tutup</button>
           </div>
@@ -1226,11 +1228,12 @@ function App({ onLogout, loggingOut, logoutError }) {
         <Modal title="Edit Tanggal" variant="date-editor" onClose={() => { if (!busy) closeDateEditor(); }}>
           <form onSubmit={saveDate}>
             <label className="date-editor-field"><span>Tanggal pencatatan</span>
-              <input type="date" value={dateDraft} onChange={(event) => setDateDraft(event.target.value)} autoFocus required />
+              <input type="date" value={dateDraft} min={previousDate || undefined} onChange={(event) => setDateDraft(event.target.value)} autoFocus required />
             </label>
+            {dateError && <p role="alert">{dateError}</p>}
             <div className="date-editor-actions">
               <button className="button date-editor-cancel" type="button" onClick={closeDateEditor} disabled={busy}>Batal</button>
-              <button className="button button-green" type="submit" disabled={busy}>Simpan</button>
+              <button className="button button-green" type="submit" disabled={busy || !dateDraft}>Simpan</button>
             </div>
           </form>
         </Modal>
@@ -1240,7 +1243,7 @@ function App({ onLogout, loggingOut, logoutError }) {
           <form className="cycle-settings-form" onSubmit={saveCycle}>
             <label className="cycle-settings-field" htmlFor="cycle-start-date">Tanggal mulai siklus</label>
             <div className="cycle-settings-date">
-              <input id="cycle-start-date" type="date" value={cycleDraft.startedAt}
+              <input id="cycle-start-date" type="date" value={cycleDraft.startedAt} readOnly={Boolean(saved.cycle.id)}
                 onChange={(event) => setCycleDraft((current) => ({ ...current, startedAt: event.target.value }))} autoFocus required />
             </div>
 

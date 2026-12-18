@@ -87,6 +87,11 @@ class DailyAction(Payload):
     day: Day
 
 
+class OperationalDate(DailyAction):
+    operationalDate: date
+    confirmed: bool = False
+
+
 class Order(DailyAction):
     id: UUID
     quantity: Birds

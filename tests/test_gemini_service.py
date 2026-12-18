@@ -7,13 +7,13 @@ import httpx
 from google.genai import errors
 
 from gemini_service import (
-    GeminiAPIError,
     GeminiConfigurationError,
     GeminiEmptyResponseError,
     GeminiInputError,
     GeminiRateLimitError,
     GeminiService,
     GeminiTimeoutError,
+    GeminiUnavailableError,
     REQUEST_TIMEOUT_MS,
 )
 
@@ -103,8 +103,12 @@ class GeminiServiceTest(unittest.TestCase):
         factory, _client = self.make_client(error=provider_error)
         service = GeminiService(client_factory=factory)
 
-        with self.assertRaises(GeminiAPIError) as raised:
-            service.generate_reply("Pertanyaan uji?", system_instruction="Jawab singkat.")
+        with self.assertLogs("gemini_service", level="WARNING") as logs:
+            with self.assertRaises(GeminiUnavailableError) as raised:
+                service.generate_reply("Pertanyaan uji?", system_instruction="Jawab singkat.")
+        self.assertIn("Gemini HTTP 503", logs.output[0])
+        self.assertNotIn("private provider detail", logs.output[0])
+        self.assertNotIn("test-key-not-for-logs", logs.output[0])
 
         self.assertNotIn("private provider detail", str(raised.exception))
         self.assertNotIn("test-key-not-for-logs", str(raised.exception))

@@ -40,7 +40,8 @@ def grouped_data(snapshot, prices, used_stock):
 
     return {
         "actual": {
-            "as_of_date": snapshot["date"],
+            "as_of_date": next((day["date"] for day in (active or {}).get("days", [])
+                                if day["day"] == snapshot["currentDay"] and day["date"]), snapshot["date"]),
             "current_stock": stock,
             "sales": [{
                 "id": sale["id"],
@@ -69,6 +70,7 @@ def grouped_data(snapshot, prices, used_stock):
                 "cycle_id": loss["cycleId"],
                 "day": loss["day"],
                 "kind": loss["kind"],
+                "date": loss.get("date"),
                 "weight_kg": loss["kg"],
                 "dead_birds": loss["birds"] if loss["kind"] == "mortality" else None,
             } for loss in snapshot["losses"]],
@@ -82,6 +84,9 @@ def grouped_data(snapshot, prices, used_stock):
                 "id": cycle["id"],
                 "name": cycle["name"],
                 "started_at": cycle["startedAt"],
+                "operational_days": cycle.get("days", []),
+                "period_end": cycle.get("periodEnd"),
+                "dates_need_review": cycle.get("datesNeedReview", False),
                 "status": cycle["status"],
                 "initial_stock_kg": cycle["totalKg"],
                 "initial_stock_birds": cycle["totalBirds"],

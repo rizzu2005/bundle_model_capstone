@@ -8,7 +8,7 @@ import chatbot
 import psycopg2
 from flask import Flask
 from chatbot_datasets import DatasetReadError
-from gemini_service import GeminiConfigurationError, GeminiTimeoutError
+from gemini_service import GeminiConfigurationError, GeminiTimeoutError, GeminiUnavailableError
 
 
 class ChatbotApiTest(unittest.TestCase):
@@ -58,6 +58,53 @@ class ChatbotApiTest(unittest.TestCase):
             self.assertIn("Hapus dari riwayat?", action["reply"])
             data.assert_not_called()
             service.assert_not_called()
+
+    def test_date_comparison_uses_only_verified_operational_figures(self):
+        presented = {
+            "kind": "days",
+            "rows": [
+                {"day": 1, "date": "2027-01-11", "kg": 9, "revenue": 390000},
+                {"day": 2, "date": "2027-01-13", "kg": 10.8, "revenue": 468000},
+                {"day": 3, "date": "2027-01-16", "kg": 7.2, "revenue": 312000,
+                 "stock_kg": 70, "profit_rp": -2299850, "prediction_status": "Rugi"},
+            ],
+        }
+        facts = chatbot._comparison_facts(presented)
+        self.assertIn("2027-01-13: terjual 10,8 kg, omzet Rp 468.000", facts[1])
+        self.assertIn("sisa stok 70 kg", facts[2])
+        self.assertIn("Perkiraan hasil akhir siklus", facts[2])
+        self.assertIn("Rugi (Rp -2.299.850)", facts[2])
+        self.assertIn("Omzet tertinggi pada 2027-01-13", facts[3])
+
+        model_reply = "\n".join(f"* {fact}" for fact in facts)
+        self.assertEqual(chatbot._grounded_comparison(model_reply, facts), model_reply)
+        fabricated = model_reply.replace("10,8 kg", "99 kg karkas")
+        safe_reply = chatbot._grounded_comparison(fabricated, facts)
+        self.assertNotIn("karkas", safe_reply)
+        self.assertNotIn("99 kg", safe_reply)
+
+    def test_provider_unavailable_has_distinct_retry_message(self):
+        with patch("chatbot.GeminiService") as service:
+            service.return_value.generate_reply.side_effect = GeminiUnavailableError("internal detail")
+            response = self.client.post("/api/v1/chat", json={"message": "Halo"})
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json["error"]["code"], "gemini_unavailable")
+        self.assertIn("Coba lagi", response.json["error"]["message"])
+        self.assertNotIn("internal detail", response.get_data(as_text=True))
+        service.return_value.generate_reply.assert_called_once()
+
+    def test_product_invention_is_filtered_from_today_answer(self):
+        service = Mock()
+        service.generate_reply.return_value = "Sisa stok mencakup karkas dan ayam hidup."
+        with (
+            patch("chatbot._load_operational_data", return_value=self.contract_data()),
+            patch("chatbot.GeminiService", return_value=service),
+        ):
+            result = self.client.post("/api/v1/chat", json={"message": "Bagaimana kondisi usaha saya hari ini?"})
+        self.assertEqual(result.status_code, 200)
+        self.assertNotIn("karkas", result.json["reply"])
+        self.assertIn("tidak tersedia", result.json["reply"])
+        self.assertEqual(result.json["presentation"]["topic"], "today")
 
     def test_app_guidance_and_business_analysis_can_share_a_reply(self):
         service = Mock()

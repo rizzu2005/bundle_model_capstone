@@ -75,7 +75,19 @@ def import_active_cycle(cursor, snapshot):
         sale_totals[row["day"]] = total_weight + weight, total_revenue + revenue
 
     for index in range(1, day + 1):
-        for row in (item for item in orders if item["day"] == index):
+        day_orders = [item for item in orders if item["day"] == index]
+        evidence = {date.fromisoformat(item["date"])
+                    for item in day_orders + [sale for sale in sales if sale["day"] == index]
+                    if item.get("date")}
+        is_complete = f"{name}:day:{index}" in completed
+        if index == 1:
+            if evidence - {date.fromisoformat(snapshot["cycle"]["startedAt"])}:
+                raise ValueError("Tanggal Hari 1 pada cadangan perlu direkonsiliasi.")
+        elif len(evidence) == 1:
+            db.set_operational_date(cursor, cycle_id, index, next(iter(evidence)))
+        elif evidence or is_complete or day_orders:
+            raise ValueError(f"Tanggal Hari {index} pada cadangan perlu direkonsiliasi.")
+        for row in day_orders:
             record = Order(
                 id=uuid5(NAMESPACE_URL, "apm-legacy-order:" + str(row["id"])),
                 day=index, quantity=row["quantity"], weight=kg(row["weightPerBird"]),
@@ -97,7 +109,6 @@ def import_active_cycle(cursor, snapshot):
 
         if order_totals[index] != sale_totals[index]:
             raise ValueError("Rekap penjualan aktif berbeda dari pesanan. Rekonsiliasi cadangan sebelum impor.")
-        is_complete = f"{name}:day:{index}" in completed
         if index < day and not is_complete:
             raise ValueError("Hari sebelumnya belum lengkap pada cadangan.")
         if is_complete:

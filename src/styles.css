@@ -590,6 +590,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .stock-stat > div, .record-copy, .cycle-forecast { overflow-wrap: anywhere; }
 .status-card.estimate { flex-wrap: wrap; }
 .status-card.estimate .record-copy { flex: 1 1 105px; }
+.status-card.estimate:has(> .history-status.profit) .record-copy { flex-basis: 0; }
 .status-card.estimate > .history-status {
   max-width: 100%;
   margin-left: 0;

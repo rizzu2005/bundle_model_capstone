@@ -1,11 +1,15 @@
 """Backend-only service for text generation with the Google Gen AI SDK."""
 
+import logging
 import os
+from time import monotonic
 
 import httpx
 from google import genai
 from google.genai import errors, types
 
+
+LOGGER = logging.getLogger(__name__)
 
 REQUEST_TIMEOUT_MS = 25_000
 MAX_MESSAGE_CHARS = 2_000
@@ -32,6 +36,10 @@ class GeminiTimeoutError(GeminiServiceError):
 
 class GeminiAPIError(GeminiServiceError):
     """Raised when Gemini rejects or cannot process a request."""
+
+
+class GeminiUnavailableError(GeminiAPIError):
+    """Raised when Gemini returns HTTP 503."""
 
 
 class GeminiRateLimitError(GeminiAPIError):
@@ -70,6 +78,7 @@ class GeminiService:
         if context.strip():
             instruction = f"{instruction}\n\nKonteks:\n{context.strip()}"
 
+        started = monotonic()
         try:
             with self._client_factory(
                 api_key=self._api_key,
@@ -84,12 +93,19 @@ class GeminiService:
                     ),
                 )
         except httpx.TimeoutException:
+            LOGGER.warning("Gemini timeout after %d ms", round((monotonic() - started) * 1000))
             raise GeminiTimeoutError("Permintaan ke Gemini melewati batas waktu.") from None
         except errors.APIError as error:
+            LOGGER.warning("Gemini HTTP %d after %d ms (message_chars=%d, context_chars=%d)",
+                           error.code, round((monotonic() - started) * 1000), len(message), len(context))
             if error.code == 429:
                 raise GeminiRateLimitError("Batas permintaan Gemini tercapai.") from None
+            if error.code == 503:
+                raise GeminiUnavailableError("Layanan Gemini sementara tidak tersedia.") from None
             raise GeminiAPIError("Gemini API gagal memproses permintaan.") from None
-        except httpx.HTTPError:
+        except httpx.HTTPError as error:
+            LOGGER.warning("Gemini transport failure (%s) after %d ms",
+                           type(error).__name__, round((monotonic() - started) * 1000))
             raise GeminiAPIError("Koneksi ke Gemini gagal.") from None
 
         try:

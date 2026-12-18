@@ -1,6 +1,7 @@
 import os
 import unittest
 from io import BytesIO
+from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -103,7 +104,7 @@ class OperationalTest(unittest.TestCase):
             self.assertEqual(self.client.get(path, headers=headers).json["messages"][1]["presentation"], card)
             first_cycle = self.create("Siklus Uji 1")
             for day in range(1, 4):
-                self.assertEqual(self.client.post(first_cycle + "/days/complete", json={"day": day}).status_code, 200)
+                self.assertEqual(self.complete(first_cycle, day).status_code, 200)
             self.assertEqual(self.client.post(first_cycle + "/rollover").status_code, 200)
             self.create("Siklus Uji 2")
             self.assertEqual(self.client.get(path, headers=headers).json["messages"][1]["presentation"], card)
@@ -125,9 +126,19 @@ class OperationalTest(unittest.TestCase):
             self.assertEqual(send("Percakapan baru", 3).status_code, 200)
             self.assertEqual(model.call_args.args[0].history, [])
 
-    def create(self, name="Uji 1"):
+    def set_day(self, cycle, day, date="2026-12-31", *, confirmed=False):
+        return self.client.patch(cycle + "/days/date", json={
+            "day": day, "operationalDate": date, "confirmed": confirmed,
+        })
+
+    def complete(self, cycle, day):
+        if day > 1:
+            self.assertEqual(self.set_day(cycle, day).status_code, 200)
+        return self.client.post(cycle + "/days/complete", json={"day": day})
+
+    def create(self, name="Uji 1", started="2026-12-05"):
         response = self.client.post("/api/v1/cycles", json={
-            "name": name, "startedAt": "2026-12-05", "totalKg": 10,
+            "name": name, "startedAt": started, "totalKg": 10,
             "totalBirds": 10, "totalCapital": 350000,
         })
         self.assertEqual(response.status_code, 201, response.json)
@@ -142,7 +153,7 @@ class OperationalTest(unittest.TestCase):
             })
             self.assertEqual(result.status_code, 201, result.json)
         for day in range(1, 4):
-            self.assertEqual(self.client.post(cycle + "/days/complete", json={"day": day}).status_code, 200)
+            self.assertEqual(self.complete(cycle, day).status_code, 200)
         self.assertEqual(self.client.post(cycle + "/rollover").status_code, 200)
         other = self.create("Excel B")
         for customer in ("Budi Santoso", ""):
@@ -151,7 +162,7 @@ class OperationalTest(unittest.TestCase):
             })
             self.assertEqual(result.status_code, 201, result.json)
         self.assertEqual(self.client.post(other + "/days/complete", json={"day": 1}).status_code, 200)
-        self.assertEqual(self.client.post(other + "/days/complete", json={"day": 2}).status_code, 200)
+        self.assertEqual(self.complete(other, 2).status_code, 200)
         sales = self.client.get("/api/v1/dashboard").json["sales"]
         for ids, notes in (
             ([sale["id"] for sale in sales if sale["cycleName"] == "Excel A"], ["\n".join(names), None, None]),
@@ -166,6 +177,104 @@ class OperationalTest(unittest.TestCase):
                 self.assertTrue(sheet["F2"].alignment.wrap_text)
                 self.assertGreaterEqual(sheet.row_dimensions[2].height, 60)
                 self.assertEqual(sheet.auto_filter.ref, sheet.dimensions)
+
+    def test_manual_operational_date_end_to_end(self):
+        cycle = self.create("Tanggal manual", "2026-12-18")
+        def post_order(day):
+            return self.client.post(cycle + "/orders", json={
+                "id": str(uuid4()), "day": day, "quantity": 1, "weight": 0.65,
+            })
+
+        row = post_order(1).json["orders"][0]
+        self.assertEqual(row["date"], "2026-12-18")
+        self.assertEqual(post_order(1).status_code, 201)
+        self.assertEqual(self.complete(cycle, 1).status_code, 200)
+        dashboard = app.test_client().get("/api/v1/dashboard").json
+        self.assertIsNone(dashboard["cycle"]["days"][1]["date"])
+        self.assertEqual(post_order(2).status_code, 409)
+        self.assertEqual(self.client.post(cycle + "/days/complete", json={"day": 2}).status_code, 409)
+        self.assertEqual(self.client.patch(cycle + "/losses", json={
+            "day": 2, "shrinkage_kg": 0.1, "mortality_kg": 0.2,
+        }).status_code, 409)
+        self.assertEqual(self.set_day(cycle, 1, "2026-12-19").status_code, 409)
+        self.assertEqual(self.set_day(cycle, 2, "2026-12-17").status_code, 409)
+        self.assertEqual(self.set_day(cycle, 2, "2026-12-18").status_code, 200)
+        self.assertEqual(self.set_day(cycle, 2, "2026-12-19").status_code, 200)
+        self.assertEqual(post_order(2).status_code, 201)
+        self.assertEqual(self.client.patch(cycle + "/losses", json={
+            "day": 2, "shrinkage_kg": 0.1, "mortality_kg": 0.2,
+        }).status_code, 200)
+        self.assertEqual(self.client.post(cycle + "/days/complete", json={"day": 2}).status_code, 200)
+        self.assertEqual(self.set_day(cycle, 3, "2026-12-19").status_code, 200)
+        self.assertEqual(self.set_day(cycle, 3, "2026-12-21").status_code, 200)
+        self.assertEqual(post_order(3).status_code, 201)
+        self.assertEqual(post_order(3).status_code, 201)
+
+        def audit():
+            with operations.transaction() as cursor:
+                cursor.execute("SELECT id,created_at,quantity,price_rp FROM orders ORDER BY id")
+                return cursor.fetchall()
+
+        original = audit()
+        self.assertEqual(self.set_day(cycle, 3, "2026-12-22").status_code, 409)
+        self.assertEqual(self.set_day(cycle, 3, "2026-12-22", confirmed=True).status_code, 200)
+        self.assertEqual(audit(), original)
+        self.assertEqual(self.client.post(cycle + "/days/complete", json={"day": 3}).status_code, 200)
+        final = self.client.post(cycle + "/complete").json
+        self.assertEqual(final["cycles"][0]["startedAt"], "2026-12-18")
+        self.assertEqual(final["cycles"][0]["periodEnd"], "2026-12-22")
+        self.assertEqual({(r["day"], r["date"]) for r in final["orders"]},
+                         {(1, "2026-12-18"), (2, "2026-12-19"), (3, "2026-12-22")})
+        self.assertEqual({r["date"] for r in final["losses"]}, {"2026-12-19"})
+        self.assertEqual(final["sales"][2]["date"], "2026-12-22")
+        for extension in ("xlsx", "csv"):
+            report = self.client.post("/api/v1/history/export/" + extension,
+                                      json={"sale_ids": [r["id"] for r in final["sales"]]})
+            self.assertEqual(report.status_code, 200)
+            if extension == "xlsx":
+                self.assertEqual(load_workbook(BytesIO(report.data)).active["A4"].value.date().isoformat(),
+                                 "2026-12-22")
+            else:
+                self.assertIn(b"2026-12-22", report.data)
+        self.assertEqual(self.client.get("/api/v1/data").json["business"]["cycles"][0]["period_end"],
+                         "2026-12-22")
+        self.create("Siklus berikutnya", "2027-01-01")
+        self.assertEqual(self.client.get("/api/v1/dashboard").json["cycle"]["days"], [
+            {"day": 1, "date": "2027-01-01", "completed": False, "hasRecords": False},
+        ])
+
+    def test_migration_preserves_inverted_legacy_dates_and_backfills_supported_dates(self):
+        migrations = Path(operations.__file__).with_name("migrations")
+        connection = psycopg2.connect(os.environ["APM_TEST_DATABASE_URL"])
+        self.addCleanup(connection.close)
+        with connection.cursor() as cursor:
+            schema = sql.Identifier(f"legacy_{uuid4().hex}")
+            cursor.execute(sql.SQL("CREATE SCHEMA {}").format(schema))
+            cursor.execute(sql.SQL("SET LOCAL search_path TO {}").format(schema))
+            for file in sorted(migrations.glob("00[1-5]_*.sql")):
+                cursor.execute(file.read_text(encoding="utf-8"))
+            cursor.execute("""
+                INSERT INTO cycles (name,started_at,stock_kg,birds,capital,current_day,finished_at)
+                VALUES ('Terbalik','2026-12-20',10,10,100,3,now()),
+                       ('Konsisten','2026-12-18',10,10,100,3,now());
+                INSERT INTO cycle_days (cycle_id,day,completed_at)
+                SELECT id,day,now() FROM cycles CROSS JOIN generate_series(1,3) day;
+            """)
+            for cycle_id, day, recorded in ((1, 1, "2026-12-18"), (2, 1, "2026-12-18"), (2, 2, "2026-12-19")):
+                cursor.execute("""
+                    INSERT INTO orders (id,cycle_id,day,recorded_on,quantity,weight_kg,price_rp,customer_name)
+                    VALUES (%s,%s,%s,%s,1,0.65,28000,'')
+                """, (str(uuid4()), cycle_id, day, recorded))
+            cursor.execute("SELECT recorded_on,created_at FROM orders ORDER BY cycle_id,day")
+            before = cursor.fetchall()
+            migration = (migrations / "006_operational_dates.sql").read_text(encoding="utf-8")
+            for _ in range(2):
+                cursor.execute(migration)
+            cursor.execute("SELECT recorded_on,created_at FROM orders ORDER BY cycle_id,day")
+            self.assertEqual(cursor.fetchall(), before)
+            cursor.execute("SELECT operational_date::text FROM cycle_days ORDER BY cycle_id,day")
+            self.assertEqual(cursor.fetchall(), [(None,), (None,), (None,), ("2026-12-18",), ("2026-12-19",), (None,)])
+        connection.rollback()
 
     def test_three_days_stock_and_history(self):
         cycle = self.create()
@@ -191,7 +300,7 @@ class OperationalTest(unittest.TestCase):
         self.assertEqual(self.client.post(cycle + "/complete").status_code, 409)
         for day in range(1, 4):
             path = cycle + "/days/complete"
-            self.assertEqual(self.client.post(path, json={"day": day}).status_code, 200)
+            self.assertEqual(self.complete(cycle, day).status_code, 200)
             self.assertEqual(self.client.post(path, json={"day": day}).status_code, 409)
             result = self.client.post(cycle + "/predictions", json={"day": day})
             self.assertEqual(result.status_code, 200, result.json)
@@ -286,6 +395,7 @@ class OperationalTest(unittest.TestCase):
         self.assertEqual(self.client.patch(cycle + "/losses", json={**payload, "mortality_kg": 10}).status_code, 409)
         self.assertEqual(self.client.post(cycle + "/days/complete", json={"day": 1}).status_code, 200)
         self.assertEqual(self.client.patch(cycle + "/losses", json={**payload, "day": 2, "shrinkage_kg": 0}).status_code, 409)
+        self.assertEqual(self.set_day(cycle, 2).status_code, 200)
         updated = self.client.patch(cycle + "/losses", json={"day": 2, "shrinkage_kg": 1, "mortality_kg": 2})
         self.assertEqual(updated.status_code, 200, updated.json)
         new_loss = next(row for row in updated.json["losses"] if row["day"] == 2 and row["kind"] == "mortality")
@@ -302,7 +412,7 @@ class OperationalTest(unittest.TestCase):
         order = {"id": str(uuid4()), "day": 1, "quantity": 2, "weight": 0.65}
         self.assertEqual(self.client.post(cycle + "/orders", json=order).status_code, 201)
         for day in range(1, 4):
-            self.assertEqual(self.client.post(cycle + "/days/complete", json={"day": day}).status_code, 200)
+            self.assertEqual(self.complete(cycle, day).status_code, 200)
         self.assertEqual(self.client.post(cycle + "/complete").status_code, 200)
         change = self.client.patch(cycle + "/name", json={"name": "Riwayat diperbarui"})
         self.assertEqual(change.status_code, 200, change.json)
@@ -328,7 +438,7 @@ class OperationalTest(unittest.TestCase):
             "id": str(uuid4()), "day": 1, "kind": "mortality", "weight": 1, "birds": 1,
         }).status_code, 201)
         for day in range(1, 4):
-            self.assertEqual(self.client.post(cycle + "/days/complete", json={"day": day}).status_code, 200)
+            self.assertEqual(self.complete(cycle, day).status_code, 200)
         self.assertEqual(self.client.post(cycle + "/predictions", json={"day": 3}).status_code, 200)
         response = self.client.post(cycle + "/rollover")
         self.assertEqual(response.status_code, 200, response.json)
@@ -363,7 +473,7 @@ class OperationalTest(unittest.TestCase):
         for number in (3, 4):
             current = f"/api/v1/cycles/{new_id}"
             for day in range(1, 4):
-                self.assertEqual(self.client.post(current + "/days/complete", json={"day": day}).status_code, 200)
+                self.assertEqual(self.complete(current, day).status_code, 200)
             closed = self.client.post(current + "/rollover")
             self.assertEqual(closed.status_code, 200)
             self.assertIsNone(closed.json["cycle"])
