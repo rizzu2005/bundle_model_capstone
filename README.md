@@ -24,6 +24,8 @@ APM adalah proyek Capstone ASAH 2026 untuk Angga Putra Mandiri. Aplikasi membant
 | Ekspor | openpyxl untuk XLSX, serta CSV melalui API |
 | Kolaborasi | Git dan GitHub |
 
+Pada Dashboard Status, Hari 1 mengikuti tanggal mulai siklus. Tanggal Hari 2 dan Hari 3 diisi melalui **Edit Tanggal**. Pesanan dan penyesuaian stok mengikuti tanggal operasional hari pencatatan.
+
 Browser mengakses Flask melalui REST API. Flask menangani transaksi Neon, membentuk input model dari pencatatan, membaca data historis, dan memanggil Gemini saat diperlukan. Lihat [arsitektur sistem](docs/README_FS_ARSITEKTUR.md).
 
 ## Menjalankan aplikasi

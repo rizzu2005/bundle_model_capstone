@@ -20,6 +20,7 @@ Semua jalur di bawah memakai prefix `/api/v1`, kecuali rute kompatibilitas yang 
 | POST `/cycles/{cycle_id}/orders` | `id`, `day`, `quantity`, `weight`, `customerName` opsional | 201 untuk entri baru, 200 untuk pengulangan idempoten, serta snapshot. |
 | POST `/cycles/{cycle_id}/losses` | `id`, `day`, `kind`, `weight`, `birds` sesuai jenis | 201 untuk entri baru, 200 untuk pengulangan idempoten, serta snapshot. |
 | PATCH `/cycles/{cycle_id}/losses` | `day`, `shrinkage_kg`, `mortality_kg` | 200, snapshot setelah total efektif diperbarui. |
+| PATCH `/cycles/{cycle_id}/days/date` | `day`, `operationalDate` (YYYY-MM-DD), `confirmed: true` | 200, snapshot dengan tanggal hari yang tersimpan. |
 | POST `/cycles/{cycle_id}/days/complete` | `day` | 200, snapshot setelah input hari ditutup. |
 | POST `/cycles/{cycle_id}/complete` | — | 200, snapshot setelah siklus ditutup. |
 | POST `/cycles/{cycle_id}/rollover` | — | 200, snapshot setelah siklus ditutup dengan `rolloverCycleId: null`. Siklus baru dibuat melalui pengaturan siklus. |
@@ -35,11 +36,12 @@ Header sesi adalah `Authorization: Bearer <token-sesi-browser>`. Untuk POST yang
 ## Validasi dan error
 
 - Siklus memakai tanggal ISO, bobot positif, jumlah ekor bilangan bulat positif, serta modal positif. Nama siklus maksimal 100 karakter.
+- Hari 1 mengikuti tanggal mulai siklus. Hari 2 dan Hari 3 memerlukan tanggal operasional sebelum pencatatan dapat disimpan. Tanggal boleh sama atau berjeda, selama tidak lebih awal dari hari sebelumnya. Hari yang ditutup tetap terkunci.
 - Hari pencatatan berupa bilangan bulat 1–3. Order memakai UUID, jumlah ekor positif, dan bobot positif maksimal tiga desimal. Backend mencocokkan bobot dengan daftar harga dan menyimpan harga yang berlaku pada transaksi.
 - Entri susut dan kematian memakai jenis yang ditentukan. Entri kematian individual memerlukan jumlah ekor positif, sedangkan susut individual memakai nol ekor. Form total menerima bobot nonnegatif. Pemeriksaan tambahan mencakup stok, status hari, dan total hari sebelumnya.
 - Input model langsung memeriksa harga dan bobot positif, penjualan tidak melebihi stok, serta data penjualan berurutan dari Hari 1. Prediksi per siklus menggunakan input dari basis data.
 - Chat memvalidasi format pesan, batas panjang, jumlah giliran, serta urutan role. Format `history` menerima maksimal enam pesan dengan pasangan user dan model lengkap.
-- Flask mengembalikan `400` untuk payload tidak valid, `404` untuk objek yang tidak ditemukan, `409` untuk konflik keadaan, dan `503` jika database, model, atau dataset tidak tersedia. Jalur chat juga memiliki `401` untuk sesi tidak valid, `429` untuk batas permintaan Gemini, `502` untuk kegagalan Gemini, dan `504` untuk batas waktu Gemini.
+- Flask mengembalikan `400` untuk payload tidak valid, `404` untuk objek yang tidak ditemukan, `409` untuk konflik keadaan, dan `503` jika database, model, atau dataset tidak tersedia. Jalur chat juga memiliki `401` untuk sesi tidak valid, `429` untuk batas permintaan Gemini, `502` untuk kegagalan Gemini, `503` ketika penyedia tidak tersedia, dan `504` untuk batas waktu Gemini.
 - Respons operasional gagal memakai `detail`. Chat memakai objek `error` dengan `code` dan `message`.
 
 ## Contoh ilustratif

@@ -4,7 +4,7 @@ React mengirim pertanyaan ke Flask dan merender teks, tabel serta card dari resp
 
 Jalur penyimpanan menyimpan pasangan pertanyaan dan jawaban beserta presentasi JSONB dalam Neon PostgreSQL. Token acak disimpan pada profil browser dan hash-nya digunakan di backend. GET riwayat memuat halaman percakapan tanpa memanggil Gemini kembali. ID request menghindari duplikasi penyimpanan. Revisi sesi melindungi penghapusan dari penulisan ulang oleh balasan yang terlambat.
 
-Kartu membedakan kondisi aktual, catatan historis, estimasi, dan saran. Rekomendasi pembelian bersifat kualitatif selama jumlah yang dapat dipertanggungjawabkan belum tersedia. Bukti dialog hapus menunjukkan tahap konfirmasi, dan pasangan gambar sebelum serta sesudah refresh menunjukkan pemulihan tampilan sesi. Gangguan dari Gemini memakai pesan yang berbeda untuk batas waktu, batas permintaan, dan kegagalan pemrosesan.
+Kartu membedakan kondisi aktual, catatan historis, estimasi, dan saran. Rekomendasi pembelian bersifat kualitatif selama jumlah yang dapat dipertanggungjawabkan belum tersedia. Bukti dialog hapus menunjukkan tahap konfirmasi, dan pasangan gambar sebelum serta sesudah refresh menunjukkan pemulihan tampilan sesi. Advisor menggunakan tanggal operasional untuk analisis harian dan perbandingan antarhari. Gangguan Gemini dibedakan menjadi layanan sementara tidak tersedia, batas permintaan, batas waktu, atau kegagalan pemrosesan. Pesan pada layar memberi pengguna cara untuk mencoba kembali. Riwayat yang sudah tersimpan tetap dapat dimuat.
 
 Rujukan [Chatbot.jsx](../src/Chatbot.jsx), [chatbot.py](../chatbot.py), [gemini_service.py](../gemini_service.py), [chat_history.py](../chat_history.py) dan [SQL penyimpanan](../migrations/005_chat_history.sql).
 

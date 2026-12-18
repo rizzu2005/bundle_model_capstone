@@ -34,7 +34,8 @@ Rewrite eksternal mempertahankan URL frontend di browser, sehingga cookie sesi d
 | Install command | `npm ci` |
 | Build command | `npm run build` |
 | Output directory | `dist` |
-| Commit terakhir sebelum finalisasi dokumentasi | `9c7a5f2` |
+| Commit frontend production | `0b350d5` |
+| ID deployment frontend | `dpl_B39TubStewA85P4zF25xqnsiYLmZ` (Ready) |
 
 Push yang diterima di `main` memicu deployment Production otomatis. Screenshot Overview memperlihatkan status **Ready**, domain Production, branch `main`, dan commit tersebut. [Bukti deployment frontend](../evaluasi/fullstack/deployment/vercel_frontend_deployment.png) · [Integrasi Git Vercel](https://vercel.com/docs/git)
 
@@ -123,6 +124,8 @@ Frontend menampilkan data yang diterima dari REST API Flask. Flask membaca dan m
 
 [Deployment menggunakan Vercel CLI](https://vercel.com/docs/projects/deploy-from-cli)
 
+Deployment backend terbaru berstatus Ready dengan ID `dpl_5FJ2NVZANrsd2V3srWEKhgTtSaQo`. Migration [006](../migrations/006_operational_dates.sql) telah diterapkan pada Neon `demo` dan `development`.
+
 ## 11. Pengujian aplikasi setelah deployment
 
 ### Hasil pemeriksaan publik pada 18 Desember 2026
@@ -141,11 +144,11 @@ Frontend menampilkan data yang diterima dari REST API Flask. Flask membaca dan m
 3. Periksa dashboard pada desktop dan viewport mobile. Pastikan navigasi dan tombol dapat digunakan.
 4. Pada branch demo, ajukan satu pertanyaan dari Advisor dan periksa bahwa balasan dapat dimuat.
 
-Screenshot yang dilampirkan memperlihatkan login, Dashboard Status di desktop dan emulasi mobile, serta balasan Advisor. Pemeriksaan publik pada tahap dokumentasi tidak mengulangi login reviewer atau mengirim pertanyaan ke Gemini.
+Screenshot yang dilampirkan memperlihatkan login, Dashboard Status di desktop dan emulasi mobile, serta balasan Advisor. Pada verifikasi rilis, sesi reviewer dapat membaca dashboard dan sembilan daftar harga. Health check memeriksa koneksi database dan keberadaan file model. Pengujian inferensi dilakukan secara terpisah.
 
 ## 12. Bukti screenshot deployment
 
-Kedelapan screenshot berasal dari ZIP yang dilampirkan dan disimpan dalam [folder bukti deployment](../evaluasi/fullstack/deployment/).
+Screenshot dashboard desktop dan mobile memperlihatkan siklus aktif pada production. Bukti dashboard Vercel, Neon, halaman akses, dan Advisor merekam kondisi pada saat masing-masing gambar diambil. Bukti tersimpan dalam [folder bukti deployment](../evaluasi/fullstack/deployment/).
 
 | Bukti | Yang ditunjukkan |
 | --- | --- |
@@ -154,8 +157,8 @@ Kedelapan screenshot berasal dari ZIP yang dilampirkan dan disimpan dalam [folde
 | [Health backend](../evaluasi/fullstack/deployment/vercel_backend_health.png) | Respons endpoint health pada domain API |
 | [Neon branch demo](../evaluasi/fullstack/deployment/neon_database_demo.png) | Overview branch `demo` pada proyek `apm-capstone` |
 | [Login online](../evaluasi/fullstack/deployment/deployment_login.png) | Halaman akses pada domain frontend dengan kolom kode kosong |
-| [Dashboard desktop](../evaluasi/fullstack/deployment/deployment_desktop.png) | Dashboard Status pada domain frontend |
-| [Dashboard mobile](../evaluasi/fullstack/deployment/deployment_mobile.png) | Dashboard pada emulasi Chrome 390 × 844. Bilah alamat di luar tangkapan. |
+| [Dashboard desktop](../evaluasi/fullstack/deployment/deployment_desktop.png) | Dashboard Status production pada viewport 1440 × 900, dengan tanggal operasional Hari 2 dan formulir Input Pesanan |
+| [Dashboard mobile](../evaluasi/fullstack/deployment/deployment_mobile.png) | Dashboard production pada viewport Chrome 390 × 844, dengan indikator tanggal dan tombol Edit Tanggal. |
 | [AI Business Advisor online](../evaluasi/fullstack/deployment/deployment_ai_business_advisor.png) | Pertanyaan dan bagian balasan terstruktur yang terlihat pada layar |
 
 Pemeriksaan visual tidak menemukan kode akses, API key, sandi database, token, atau connection string pada kedelapan screenshot.

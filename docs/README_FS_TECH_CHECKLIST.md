@@ -1,6 +1,6 @@
 # Tech Checklist Full-Stack APM
 
-Acuan audit adalah tab [Tech Stack - 3 LP](https://docs.google.com/spreadsheets/d/10_QvTS25T4c8GNX1OyalCuC1VwlVfjUUQ1ZKZa1YrE8/edit?gid=1025982235#gid=1025982235). Urutan dan redaksi Full-Stack mengikuti spreadsheet. Status di bawah adalah penilaian dokumentasi terhadap kode, bukti visual, migrasi, dan riwayat Git.
+Acuan audit adalah tab [Tech Stack - 3 LP](https://docs.google.com/spreadsheets/d/10_QvTS25T4c8GNX1OyalCuC1VwlVfjUUQ1ZKZa1YrE8/edit?gid=1025982235#gid=1025982235). Urutan dan redaksi Full-Stack mengikuti spreadsheet. Status di bawah merangkum bukti dari kode, screenshot, migrasi, dan riwayat Git. Referensi teknis mencakup [tanggal operasional dan migration 006](README_FS_DATABASE.md), [kontrak REST API](README_FS_REST_API.md), serta [deployment production](README_FS_DEPLOYMENT.md).
 
 ## Main Quest
 

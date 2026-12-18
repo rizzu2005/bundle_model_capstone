@@ -2,7 +2,7 @@
 
 Repository tim [bundle_model_capstone](https://github.com/rizzu2005/bundle_model_capstone) menyimpan implementasi dan dokumentasi lintas tim. Bukti memperlihatkan halaman repository, daftar branch, commit, dan pull request. Riwayat lokal mencatat merge PR #1 pada `fc790f7` serta PR #2 pada `44ca9c7` dari `feature/fullstack-apm`.
 
-Dokumentasi ini memeriksa working tree pada branch `codex/analitik-advisor`. Working tree memuat revisi aplikasi yang telah ada. Karena itu, screenshot GitHub dan commit lokal dipakai untuk menunjukkan riwayat kolaborasi, sementara detail fitur didasarkan pada kode lokal terbaru.
+Branch `main` menjadi sumber deployment frontend. Commit [`0b350d5`](https://github.com/rizzu2005/bundle_model_capstone/commit/0b350d5a4713a281ee59685aca0e97fd75ef6a85) memuat finalisasi tanggal operasional. Screenshot GitHub mendokumentasikan riwayat kolaborasi, termasuk branch, commit, dan pull request.
 
 ## Bukti visual
 

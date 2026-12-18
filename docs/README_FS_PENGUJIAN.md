@@ -2,7 +2,7 @@
 
 Bukti visual di bawah menunjukkan keadaan antarmuka pada saat dicatat. Bukti dialog menunjukkan bahwa konfirmasi tampil. Bukti notifikasi menunjukkan hasil yang dilaporkan aplikasi setelah aksi tertentu. Pengujian presentasi responsif didokumentasikan terpisah di [Responsive Design](README_FS_RESPONSIVE.md).
 
-Nama pelanggan pada form pesanan, daftar pesanan, dan kolom Catatan Excel disamarkan pada salinan dokumentasi.
+Skenario regresi tanggal operasional dapat dijalankan dari [pengujian API](../tests/test_api.py). Skenario ini meliputi tanggal Hari 1, tanggal manual untuk hari berikutnya, dan perlindungan hari yang sudah ditutup. Bukti visual di bawah mendokumentasikan fitur pada versi saat gambar diambil.
 
 | Skenario | Cakupan yang dapat diverifikasi |
 |---|---|

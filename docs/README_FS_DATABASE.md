@@ -5,7 +5,7 @@ Lingkungan tim menggunakan database `neondb` pada branch Neon `development`. Fla
 | Objek | Fungsi dan relasi |
 |---|---|
 | `cycles` | Tanggal mulai, stok, ekor, modal, hari aktif, waktu penutupan dan arsip. Nama unik. Indeks parsial mengizinkan satu siklus terbuka. |
-| `cycle_days` | Hari 1–3 dan waktu konfirmasi. PK gabungan `(cycle_id, day)`, dengan FK ke siklus. |
+| `cycle_days` | Hari 1–3, tanggal operasional, dan waktu penyelesaian input. PK gabungan `(cycle_id, day)`, dengan FK ke siklus. |
 | `price_lists` | Harga per ekor berdasarkan kelas bobot. PK `weight_kg`. |
 | `orders` | Pesanan dan harga pada saat pencatatan, dengan UUID, FK bobot, dan FK gabungan ke hari siklus. |
 | `stock_losses` | Entri susut atau kematian dengan UUID, berat, ekor, dan FK gabungan ke hari siklus. |
@@ -18,9 +18,13 @@ Lingkungan tim menggunakan database `neondb` pada branch Neon `development`. Fla
 
 ![ERD Database APM](../evaluasi/fullstack/diagram/erd_database_apm.svg)
 
+Migration [006](../migrations/006_operational_dates.sql) menambahkan `cycle_days.operational_date` bertipe `date` yang dapat bernilai NULL. Migration ini telah diterapkan pada branch Neon `development` untuk pengembangan lokal dan `demo` untuk aplikasi online.
+
+`orders.recorded_on` mengikuti tanggal operasional. Saat tanggal hari aktif diperbarui, tanggal pesanan pada hari tersebut ikut diperbarui dalam transaksi yang sama. Susut dan ayam mati mengambil tanggal dari hari siklus terkait. Timestamp pembuatan catatan tetap tersimpan. Catatan lama yang tanggalnya belum dapat dipastikan tetap tersedia untuk ditinjau.
+
 ## Hasil audit skema
 
-Audit membandingkan katalog database Neon yang dikonfigurasi proyek dalam transaksi baca-saja dengan [operasional](../migrations/001_operations.sql), [impor](../migrations/002_legacy_import.sql), [total susut](../migrations/003_loss_totals.sql), [arsip](../migrations/004_archive_cycles.sql), dan [chat](../migrations/005_chat_history.sql). Screenshot Neon mendokumentasikan daftar objek pada branch `development`. Pembacaan katalog mengembalikan ID branch, sedangkan nama branch diambil dari screenshot.
+Audit membandingkan katalog database Neon yang dikonfigurasi proyek dalam transaksi baca-saja dengan [operasional](../migrations/001_operations.sql), [impor](../migrations/002_legacy_import.sql), [total susut](../migrations/003_loss_totals.sql), [arsip](../migrations/004_archive_cycles.sql), dan [chat](../migrations/005_chat_history.sql). Audit awal mencakup migration 001–005. Migration 006 menambah tanggal operasional tanpa mengubah relasi. Screenshot Neon mendokumentasikan daftar objek pada branch `development`. Pembacaan katalog mengembalikan ID branch, sedangkan nama branch diambil dari screenshot.
 
 Nama kolom dan seluruh tipe data dicantumkan di ERD. Pada 10 tabel, semua kolom wajib (`NOT NULL`) kecuali yang disebutkan pada kolom **Boleh NULL**. Default eksplisit dan identity dicantumkan di bawah. UUID pada tabel tidak memiliki default generator di database.
 
@@ -28,7 +32,7 @@ Nama kolom dan seluruh tipe data dicantumkan di ERD. Pada 10 tabel, semua kolom 
 |---|---|---|---|
 | `chat_sessions` | — | `revision = 0` | — |
 | `chat_turns` | `presentation` | `created_at = now()` | UNIQUE `(session_hash, request_id)`. |
-| `cycle_days` | `completed_at` | — | `day` antara 1 dan 3. Satu siklus dapat memiliki 0–3 baris hari. |
+| `cycle_days` | `operational_date`, `completed_at` | — | `day` antara 1 dan 3. Satu siklus dapat memiliki 0–3 baris hari. |
 | `cycles` | `finished_at`, `archived_at` | `id GENERATED ALWAYS AS IDENTITY`, `current_day = 1`, `created_at = now()` | `stock_kg`, `birds`, dan `capital` positif. `current_day` antara 1 dan 3. UNIQUE `name`. Indeks unik parsial `one_active_cycle` pada ekspresi `(true)` dengan kondisi `finished_at IS NULL` membatasi siklus terbuka menjadi paling banyak satu. |
 | `legacy_import` | `active_cycle_id` | `imported_at = now()` | `id = 1` membatasi tabel menjadi paling banyak satu baris. FK opsional `active_cycle_id → cycles.id`. |
 | `orders` | — | `created_at = now()` | `quantity > 0`, `price_rp > 0`. Indeks `orders_cycle_day (cycle_id, day)`. |

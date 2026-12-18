@@ -14,7 +14,7 @@
 <polyline points="160,456 160,547" fill="none" stroke="black" stroke-width="1.6"/>
 <text x="170" y="476" font-family="sans-serif" font-size="13">1</text>
 <text x="170" y="537" font-family="sans-serif" font-size="13">0..N</text>
-<polyline points="680,458 680,510 258,510 258,547" fill="none" stroke="black" stroke-width="1.6"/>
+<polyline points="680,477 680,510 258,510 258,547" fill="none" stroke="black" stroke-width="1.6"/>
 <text x="629" y="500" font-family="sans-serif" font-size="13">1</text>
 <text x="265" y="537" font-family="sans-serif" font-size="13">0..N</text>
 <polyline points="485,510 485,547" fill="none" stroke="black" stroke-width="1.6"/>
@@ -45,12 +45,13 @@
 <text x="1085" y="153" font-family="sans-serif" font-size="14">snapshot jsonb NOT NULL</text>
 <text x="1085" y="172" font-family="sans-serif" font-size="14">FK active_cycle_id bigint (nullable)</text>
 <text x="1085" y="191" font-family="sans-serif" font-size="14">imported_at timestamptz DEFAULT now()</text>
-<rect x="490" y="359" width="410" height="99" rx="0" fill="white" stroke="black" stroke-width="1.4"/>
+<rect x="490" y="359" width="410" height="118" rx="0" fill="white" stroke="black" stroke-width="1.4"/>
 <text x="500" y="381" font-family="sans-serif" font-size="16" font-weight="bold">cycle_days</text>
 <path d="M490 390h410" stroke="black"/>
 <text x="500" y="410" font-family="sans-serif" font-size="14">PK/FK cycle_id bigint</text>
 <text x="500" y="429" font-family="sans-serif" font-size="14">PK day smallint</text>
 <text x="500" y="448" font-family="sans-serif" font-size="14">completed_at timestamptz (nullable)</text>
+<text x="500" y="467" font-family="sans-serif" font-size="14">operational_date date (nullable)</text>
 <rect x="25" y="376" width="270" height="80" rx="0" fill="white" stroke="black" stroke-width="1.4"/>
 <text x="35" y="398" font-family="sans-serif" font-size="16" font-weight="bold">price_lists</text>
 <path d="M25 407h270" stroke="black"/>

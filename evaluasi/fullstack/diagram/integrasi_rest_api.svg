@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="625" viewBox="0 0 1120 625" role="img" aria-label="Alur Request dan Response API">
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="650" viewBox="0 0 1120 650" role="img" aria-label="Alur Request dan Response API">
 <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z"/></marker></defs>
-<rect width="1120" height="625" fill="white"/>
+<rect width="1120" height="650" fill="white"/>
 <text x="560.0" y="42" text-anchor="middle" font-family="sans-serif" font-size="27" font-weight="bold">Alur Request dan Response API</text>
 <polyline points="230,133 270,133" fill="none" stroke="black" stroke-width="1.6" marker-end="url(#a)"/>
 <polyline points="510,133 555,133" fill="none" stroke="black" stroke-width="1.6" marker-end="url(#a)"/>
@@ -44,4 +44,5 @@
 <text x="27" y="556" font-family="sans-serif" font-size="14">PATCH /cycles/{id}/losses dengan hari dan bobot → snapshot. POST /cycles/{id}/predictions dengan day → snapshot.</text>
 <text x="27" y="578" font-family="sans-serif" font-size="14">POST /history/export/{format} dengan sale_ids → file XLSX atau CSV (200).</text>
 <text x="27" y="600" font-family="sans-serif" font-size="14">POST /chat dengan message → reply JSON. GET /chat/history dengan header sesi → riwayat JSON.</text>
+<text x="27" y="624" font-family="sans-serif" font-size="14">PATCH /cycles/{id}/days/date dengan day, operationalDate, dan confirmed → snapshot (200).</text>
 </svg>

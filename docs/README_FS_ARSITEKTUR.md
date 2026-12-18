@@ -1,6 +1,6 @@
 # Arsitektur dan integrasi aplikasi
 
-Pengelola UMKM menggunakan aplikasi React di browser. Vite menyediakan lingkungan pengembangan dan build produksi. Klien menggunakan Fetch untuk memanggil REST API Flask. Flask memakai Pydantic untuk memvalidasi payload dan Waitress sebagai server HTTP saat menjalankan `api.py`.
+Pengelola UMKM menggunakan aplikasi React di browser. Vite menyediakan lingkungan pengembangan dan build produksi. Klien menggunakan Fetch untuk memanggil REST API Flask. Flask memakai Pydantic untuk memvalidasi payload dan Waitress sebagai server HTTP untuk pengembangan lokal. Di production, Flask berjalan sebagai Python Function di Vercel. Permintaan `/api/v1/*` dari frontend diteruskan ke backend melalui rewrite Vercel.
 
 Backend menangani transaksi Neon PostgreSQL, membaca artefak prediksi dan data historis saat diperlukan, serta memanggil Gemini untuk balasan yang membutuhkan analisis. Panduan aplikasi yang sudah jelas dapat dijawab menggunakan basis panduan di backend. Browser berkomunikasi dengan Flask, sedangkan koneksi Neon dan kredensial Gemini berada di backend.
 
