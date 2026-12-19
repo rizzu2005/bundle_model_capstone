@@ -9,7 +9,7 @@ Skenario regresi tanggal operasional dapat dijalankan dari [pengujian API](../te
 | Pengaturan siklus dan form pesanan | Pengisian stok, modal, bobot, dan pelanggan opsional. Notifikasi penyimpanan tersedia untuk siklus dan pesanan. |
 | Validasi pesanan | Bobot yang tidak tersedia pada daftar harga ditolak dan pesan ditampilkan di form. |
 | Penutupan hari, siklus, dan arsip | Dialog konfirmasi dan tindakan yang tersedia terlihat. |
-| Estimasi siklus dan ekspor | Tampilan Untung/Rugi dan berkas Excel dengan kolom Catatan berbaris. |
+| Estimasi siklus dan ekspor | Tampilan Untung, Rugi, dan Impas serta berkas Excel dengan kolom Catatan berbaris. |
 | Kegagalan layanan | Handler database dan model mengembalikan pesan, sedangkan Gemini memiliki respons terpisah untuk gangguan, batas permintaan, dan batas waktu. Tes otomatis menguji beberapa jalur dengan pengganti layanan. Lampiran visual belum membuktikan seluruh skenario kegagalan dari browser. |
 
 Tes berada di [tests](../tests). Tes integrasi PostgreSQL memerlukan `APM_TEST_DATABASE_URL` untuk lingkungan pengujian terpisah. Build frontend menggunakan `npm run build`. Jalur validasi dan format respons dijelaskan pada [REST API](README_FS_REST_API.md).
@@ -23,6 +23,7 @@ Tes berada di [tests](../tests). Tes integrasi PostgreSQL memerlukan `APM_TEST_D
 
 - [Hasil prediksi rugi](../evaluasi/fullstack/pengujian/hasil_prediksi_rugi.png)
 - [Hasil prediksi untung](../evaluasi/fullstack/pengujian/hasil_prediksi_untung.png)
+- [Hasil prediksi Impas](../evaluasi/fullstack/pengujian/hasil_prediksi_impas.png). Pada lingkungan pengembangan lokal, kartu Estimasi Hasil Siklus menampilkan badge Impas dengan prediksi Hari 1 sebesar −0,13% (−Rp95.296).
 - [Notifikasi berhasil menyimpan pengaturan siklus](../evaluasi/fullstack/pengujian/notifikasi_berhasil_menyimpan_pengaturan_siklus.png)
 - [Notifikasi berhasil menyimpan pesanan](../evaluasi/fullstack/pengujian/notifikasi_berhasil_menyimpan_pesanan.png)
 - [Pop up konfirmasi hapus riwayat](../evaluasi/fullstack/pengujian/pop_up_konfirmasi_hapus_riwayat.png)
